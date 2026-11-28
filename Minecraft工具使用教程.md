@@ -1,6 +1,6 @@
 # Minecraft 26.2 工具使用教程
 
-这份教程对应目前这套工具：**自动挖矿 autominer 1.15.1 + 多开器 multi + 信息工具 infotools 1.6.1 + 种子探测器 seedfinder 1.1.0 + 指令生成器**。
+这份教程对应目前这套工具：**自动挖矿 autominer 1.15.7 + 多开器 multi + 信息工具 infotools 1.6.2 + 种子探测器 seedfinder 1.1.0 + 指令生成器**。
 
 ---
 
@@ -8,9 +8,9 @@
 
 | 工具 | 作用 | 装在哪里 |
 | --- | --- | --- |
-| autominer | 自动挖矿、自动回箱、宏、事件脚本 | `.minecraft/mods/autominer-1.15.1.jar` |
+| autominer | 自动挖矿、自动回箱、宏、事件脚本 | `.minecraft/mods/autominer-1.15.7.jar` |
 | multi | 一键多开、控制台、自动更新 | 桌面 `multi` 文件夹，双击 `启动多开.bat` |
-| infotools | 行情、比价、商店地图、资产、收购榜等信息 | `.minecraft/mods/infotools-1.6.1.jar` |
+| infotools | 行情、比价、商店地图、资产、收购榜等信息 | `.minecraft/mods/infotools-1.6.2.jar` |
 | seedfinder | 查种子、攒反推种子的证据 | `.minecraft/mods/seedfinder-1.1.0.jar` |
 | 指令生成器 | 浏览器里生成 fill / setblock / clone 指令 | 双击 `multi/指令生成器.html` |
 
@@ -24,12 +24,13 @@
 
 ### 1. 第一次用
 
-1. 把 `autominer-1.15.1.jar`、Fabric API、Baritone API 放进 `mods`。
+1. 把 `autominer-1.15.7.jar`、Fabric API、Baritone API 放进 `mods`。
 2. 进游戏，按 **M** 打开「自动采矿助手」。
 3. 第 1 页勾选要挖的矿石。
 4. 第 2 页添加存矿箱：准星对着箱子/木桶/潜影盒，按 **C** 或点「添加箱子」。
 5. 第 3 页设置定时回箱、攒够回箱、自动回收、进服自动开始。
 6. 第 1 页点「开始自动采矿」。底部显示「男中音：已就绪」才说明 Baritone 正常。
+7. 要做「攒够远古残骸 → 回家 → 等 3 秒 → 存箱 → 回原位」：按 **M → 第 5 页「回家回箱」**，点「预设：远古残骸」，填回家指令和回原位指令，打开「自动找附近箱子」，等待填 3 秒。回原位指令支持 `{x}` `{y}` `{z}` 坐标占位符。
 
 默认按键：**M** 打开菜单，**C** 记录准星前的容器。都能在「选项 → 控制 → 按键绑定」里改。
 
@@ -189,7 +190,7 @@ quit              退出控制台（机器人继续跑）
 
 ## 五、信息工具 infotools
 
-装 `infotools-1.6.1.jar`，进世界后聊天框敲 `/info`。它只读信息，不改背包、不动方块、不需要 OP。
+装 `infotools-1.6.2.jar`，进世界后聊天框敲 `/info`。它只读信息，不改背包、不动方块、不需要 OP。
 
 ### 1. 行情和比价
 
