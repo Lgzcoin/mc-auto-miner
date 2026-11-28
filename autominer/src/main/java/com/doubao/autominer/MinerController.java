@@ -16,6 +16,8 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -23,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -63,6 +66,9 @@ public final class MinerController {
     private int mineIdleTicks = 0;
     private int mineRestarts = 0;
     private BlockPos targetChest = null;
+    /** 触发回箱时记下的挖矿位置，回原位指令里可用 {x}/{y}/{z} 引用。 */
+    private BlockPos originPos = null;
+    private String originDim = "";
     private int startPointTries = 0;
     private GetJob getJob = null;
     private String pendingDepositReason = "";
@@ -199,6 +205,8 @@ public final class MinerController {
         state = State.IDLE;
         stateTicks = 0;
         ticksSinceDeposit = 0;
+        originPos = null;
+        originDim = "";
         mineIdleTicks = 0;
         mineRestarts = 0;
         startHookDone = false;
@@ -218,8 +226,8 @@ public final class MinerController {
             return;
         }
         message("开始自动采矿，已启用 " + config.mineBlocks.size() + " 种矿石、"
-                + config.chests.size() + " 个箱子。");
-        if (config.chests.isEmpty()) {
+                + (config.autoFindChest ? "自动找附近箱子" : config.chests.size() + " 个箱子") + "。");
+        if (config.chests.isEmpty() && !config.autoFindChest) {
             message("提醒：还没指定箱子，挖满后不会自动存矿。用 /am chest add <名字> 添加。");
         }
         if (!hasPickaxe(Minecraft.getInstance().player)) {
@@ -312,6 +320,8 @@ public final class MinerController {
         state = State.IDLE;
         stateTicks = 0;
         targetChest = null;
+        originPos = null;
+        originDim = "";
         mineIdleTicks = 0;
         mineRestarts = 0;
         pendingDepositReason = "";
@@ -495,7 +505,7 @@ public final class MinerController {
         sparePickTried = false;
         pendingDepositReason = reason;
 
-        if (config.chests.isEmpty()) {
+        if (config.chests.isEmpty() && !config.autoFindChest) {
             message("要回箱了（" + reason + "），但还没配置箱子。用 /am chest add <名字> 对着箱子添加。");
             config.enabled = false;
             config.save();
@@ -509,6 +519,7 @@ public final class MinerController {
 
     /** 回箱触发：先跑本次原因对应的脚本，再跑“回箱前”脚本，最后走向箱子。 */
     private void beginDeposit(String reason) {
+        recordOrigin();
         Runnable walk = this::startWalkToChest;
         Runnable pre = () -> runHookOr(HookEvent.PRE_DEPOSIT, walk);
         HookEvent reasonEvent = reasonEvent(reason);
@@ -517,6 +528,16 @@ public final class MinerController {
         } else {
             pre.run();
         }
+    }
+
+    /** 记下触发回箱这一刻的位置，回原位指令可以引用这些坐标。 */
+    private void recordOrigin() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) {
+            return;
+        }
+        originPos = mc.player.blockPosition().immutable();
+        originDim = mc.level.dimension().identifier().toString();
     }
 
     private HookEvent reasonEvent(String reason) {
@@ -626,10 +647,30 @@ public final class MinerController {
             if (cmd.startsWith("/")) {
                 cmd = cmd.substring(1);
             }
+            cmd = applyPlaceholders(cmd);
             if (!cmd.isEmpty() && cmd.length() <= 240 && out.size() < 50) {
                 out.add(cmd);
             }
         }
+    }
+
+    /** 把回原位指令里的 {x}/{y}/{z}/{dim} 换成触发回箱时的位置。 */
+    private String applyPlaceholders(String cmd) {
+        if (originPos == null || cmd.indexOf('{') < 0) {
+            return cmd;
+        }
+        String pos = originPos.getX() + " " + originPos.getY() + " " + originPos.getZ();
+        return cmd
+                .replace("{x}", String.valueOf(originPos.getX()))
+                .replace("{y}", String.valueOf(originPos.getY()))
+                .replace("{z}", String.valueOf(originPos.getZ()))
+                .replace("{X}", String.valueOf(originPos.getX()))
+                .replace("{Y}", String.valueOf(originPos.getY()))
+                .replace("{Z}", String.valueOf(originPos.getZ()))
+                .replace("{pos}", pos)
+                .replace("{POS}", pos)
+                .replace("{dim}", originDim)
+                .replace("{DIM}", originDim);
     }
 
     private void tickScript(Minecraft mc, LocalPlayer player) {
@@ -719,7 +760,12 @@ public final class MinerController {
         }
         MinerConfig.ChestEntry entry = pickChest(level);
         if (entry == null) {
-            message("所有箱子都满了，暂停挖矿。清空箱子后再 /am start。");
+            if (config.autoFindChest) {
+                message("附近 " + Math.max(1, Math.min(6, config.chestScanRadius))
+                        + " 区块内没找到有空位的箱子，暂时停下。放好箱子后 /am start。");
+            } else {
+                message("所有箱子都满了，暂停挖矿。清空箱子后再 /am start。");
+            }
             config.enabled = false;
             config.save();
             BaritoneHook.cancelAll();
@@ -748,7 +794,8 @@ public final class MinerController {
                 && countItem(player, config.depositTriggerItem) >= config.depositTriggerCount) {
             return "攒够";
         }
-        if (config.recycle != null && config.recycle.enabled && !config.chests.isEmpty()) {
+        if (config.recycle != null && config.recycle.enabled
+                && (!config.chests.isEmpty() || config.autoFindChest)) {
             int pct = pickPercent(player);
             if (config.recycle.pickDurabilityPercent > 0 && pct >= 0 && pct <= config.recycle.pickDurabilityPercent) {
                 return "镐子耐久 " + pct + "%";
@@ -812,16 +859,14 @@ public final class MinerController {
 
         // 兜底：三分钟还没到，放弃这次存矿
         if (stateTicks > 20 * 180) {
-            message("前往箱子超时，先继续挖矿。");
-            resumeMining();
+            failDeposit("前往箱子超时");
         }
     }
 
     private boolean nextChestOrGiveUp(ClientLevel level) {
         MinerConfig.ChestEntry next = pickChest(level);
         if (next == null) {
-            message("没有可用的箱子，先继续挖矿。");
-            resumeMining();
+            failDeposit("没有可用的箱子");
             return false;
         }
         targetChest = next.pos();
@@ -843,8 +888,7 @@ public final class MinerController {
         }
 
         if (stateTicks > 20 * 10) {
-            message("箱子打不开（可能被挡住或没权限），先继续挖矿。");
-            resumeMining();
+            failDeposit("箱子打不开（可能被挡住或没权限）");
             return;
         }
 
@@ -860,8 +904,7 @@ public final class MinerController {
 
     private void tickDepositing(Minecraft mc, LocalPlayer player, ClientLevel level) {
         if (!isContainerOpen(player)) {
-            message("箱子界面已关闭，先继续挖矿。");
-            resumeMining();
+            failDeposit("箱子界面已关闭");
             return;
         }
         AbstractContainerMenu menu = player.containerMenu;
@@ -1024,6 +1067,25 @@ public final class MinerController {
 
     // ---------------------------------------------------------------- 工具
 
+    /**
+     * 回箱途中失败。自动找箱通常意味着玩家已经被传送回基地，
+     * 这时不能在基地原地开挖，直接停下来等人工处理。
+     */
+    private void failDeposit(String reason) {
+        if (config.autoFindChest) {
+            message(reason + "，已停在原地，不会在回家点乱挖。处理好后 /am start。");
+            config.enabled = false;
+            config.save();
+            BaritoneHook.cancelAll();
+            targetChest = null;
+            state = State.IDLE;
+            stateTicks = 0;
+            return;
+        }
+        message(reason + "，先继续挖矿。");
+        resumeMining();
+    }
+
     private void resumeMining() {
         targetChest = null;
         walkRetries = 0;
@@ -1035,6 +1097,13 @@ public final class MinerController {
     }
 
     private MinerConfig.ChestEntry pickChest(ClientLevel level) {
+        if (config.autoFindChest) {
+            List<MinerConfig.ChestEntry> nearby = scanNearbyChests(level);
+            if (!nearby.isEmpty()) {
+                return nearby.get(0);
+            }
+            return null;
+        }
         int size = config.chests.size();
         if (size == 0) {
             return null;
@@ -1050,18 +1119,67 @@ public final class MinerController {
         return null;
     }
 
-    private boolean hasFreeSpace(ClientLevel level, BlockPos pos) {
-        BlockEntity blockEntity = level.getBlockEntity(pos);
-        if (!(blockEntity instanceof Container container)) {
-            return false;
+    /**
+     * 扫描玩家周围已加载区块里的容器，按距离从近到远返回还有空位的箱子/木桶/潜影盒。
+     * 只读客户端区块，不写仓库索引，也不会把临时箱子写进配置。
+     */
+    private List<MinerConfig.ChestEntry> scanNearbyChests(ClientLevel level) {
+        List<MinerConfig.ChestEntry> found = new ArrayList<>();
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) {
+            return found;
         }
-        int size = container.getContainerSize();
-        for (int slot = 0; slot < size; slot++) {
+        int radius = Math.max(1, Math.min(6, config.chestScanRadius));
+        BlockPos center = player.blockPosition();
+        int pcx = center.getX() >> 4;
+        int pcz = center.getZ() >> 4;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                LevelChunk chunk;
+                try {
+                    chunk = level.getChunkSource().getChunk(pcx + dx, pcz + dz, ChunkStatus.FULL, false);
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (chunk == null) {
+                    continue;
+                }
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    if (!(be instanceof Container container) || !isStorageBlock(be) || !hasFreeSlot(container)) {
+                        continue;
+                    }
+                    found.add(new MinerConfig.ChestEntry("附近箱子", be.getBlockPos()));
+                }
+            }
+        }
+        found.sort(Comparator.comparingDouble(e -> distanceSq(e.pos(), center)));
+        return found;
+    }
+
+    private static boolean isStorageBlock(BlockEntity be) {
+        String path = BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).getPath();
+        return path.contains("chest") || path.equals("barrel") || path.contains("shulker_box");
+    }
+
+    private static boolean hasFreeSlot(Container container) {
+        for (int slot = 0; slot < container.getContainerSize(); slot++) {
             if (container.getItem(slot).isEmpty()) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static double distanceSq(BlockPos a, BlockPos b) {
+        double dx = a.getX() - b.getX();
+        double dy = a.getY() - b.getY();
+        double dz = a.getZ() - b.getZ();
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private boolean hasFreeSpace(ClientLevel level, BlockPos pos) {
+        BlockEntity blockEntity = level.getBlockEntity(pos);
+        return blockEntity instanceof Container container && hasFreeSlot(container);
     }
 
     private boolean isContainerOpen(LocalPlayer player) {

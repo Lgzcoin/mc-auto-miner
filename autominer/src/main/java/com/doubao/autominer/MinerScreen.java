@@ -9,7 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * 图形界面：M 键打开，分四页（挖矿种类 / 存矿箱子 / 设置与运行 / 事件脚本）。
+ * 图形界面：M 键打开，分五页（挖矿种类 / 存矿箱子 / 设置与运行 / 事件脚本 / 回家回箱）。
  * 只用原版控件，不自己画文字，避免不同渲染后端的兼容问题。
  */
 public class MinerScreen extends Screen {
@@ -40,20 +40,21 @@ public class MinerScreen extends Screen {
             case 0 -> initOres(cx);
             case 1 -> initChests(cx);
             case 2 -> initSettings(cx);
-            default -> initHooks(cx);
+            case 3 -> initHooks(cx);
+            default -> initReturnHome(cx);
         }
 
         // 底部翻页
         this.addRenderableWidget(Button.builder(Component.literal("◀ 上一页"), b -> {
-            page = (page + 3) % 4;
+            page = (page + 4) % 5;
             refreshLater();
         }).bounds(cx - 150, footerY, 90, 20).build());
 
         this.addRenderableWidget(new StringWidget(cx - 50, footerY + 6, 100, 10,
-                Component.literal("§8" + (page + 1) + " / 4"), this.font));
+                Component.literal("§8" + (page + 1) + " / 5"), this.font));
 
         this.addRenderableWidget(Button.builder(Component.literal("下一页 ▶"), b -> {
-            page = (page + 1) % 4;
+            page = (page + 1) % 5;
             refreshLater();
         }).bounds(cx + 60, footerY, 90, 20).build());
 
@@ -275,6 +276,154 @@ public class MinerScreen extends Screen {
                 + "  §7箱子：§f" + config.chests.size() + " 个";
         this.addRenderableWidget(new MultiLineTextWidget(cx - labelW / 2, 192,
                 Component.literal(status), this.font).setMaxWidth(labelW).setMaxRows(2));
+    }
+
+    // ------------------------------------------------------------ 第五页：回家回箱
+
+    private void initReturnHome(int cx) {
+        MinerConfig config = config();
+        MinerConfig.Hook threshold = config.hookOrCreate(HookEvent.THRESHOLD);
+        MinerConfig.Hook post = config.hookOrCreate(HookEvent.POST_DEPOSIT);
+        int labelW = Math.min(440, this.width - 30);
+        int labelX = cx - labelW / 2;
+
+        this.addRenderableWidget(new StringWidget(labelX, 6, labelW, 12,
+                Component.literal("§e回家回箱  §7（攒够 → 回家 → 等 3 秒 → 找箱存矿 → 回原位）"), this.font));
+
+        this.addRenderableWidget(Button.builder(Component.literal("预设：远古残骸"), b -> {
+            config.depositTriggerItem = "minecraft:ancient_debris";
+            config.depositTriggerCount = 64;
+            if (!config.mineBlocks.contains("minecraft:ancient_debris")) {
+                config.mineBlocks.add("minecraft:ancient_debris");
+            }
+            if (!config.depositItems.contains("minecraft:ancient_debris")) {
+                config.depositItems.add("minecraft:ancient_debris");
+            }
+            config.save();
+            refreshLater();
+        }).bounds(cx - 220, 22, 120, 18).build());
+
+        this.addRenderableWidget(new StringWidget(labelX, 44, labelW, 10,
+                Component.literal("§7攒够回箱：矿物 id（留空 = 关闭攒够触发）"), this.font));
+        EditBox itemBox = new EditBox(this.font, cx - 220, 58, 180, 18, Component.literal("ancient_debris"));
+        itemBox.setMaxLength(64);
+        itemBox.setValue(config.depositTriggerItem == null ? "" : config.depositTriggerItem);
+        itemBox.setResponder(text -> {
+            String raw = text.trim().toLowerCase();
+            if (raw.isEmpty()) {
+                config.depositTriggerItem = "";
+            } else {
+                config.depositTriggerItem = raw.contains(":") ? raw : "minecraft:" + raw;
+            }
+            config.save();
+        });
+        this.addRenderableWidget(itemBox);
+
+        this.addRenderableWidget(new StringWidget(cx - 25, 44, 50, 10,
+                Component.literal("§7数量"), this.font));
+        EditBox countBox = new EditBox(this.font, cx + 15, 58, 60, 18, Component.literal("64"));
+        countBox.setMaxLength(4);
+        countBox.setValue(String.valueOf(config.depositTriggerCount));
+        countBox.setResponder(text -> {
+            config.depositTriggerCount = Math.max(1, Math.min(3456, parseInt(text, config.depositTriggerCount)));
+            config.save();
+        });
+        this.addRenderableWidget(countBox);
+
+        this.addRenderableWidget(new StringWidget(labelX, 80, labelW, 10,
+                Component.literal("§7回家指令（到阈值先发，不用写开头 /；例 home）"), this.font));
+        EditBox homeBox = new EditBox(this.font, cx - 220, 94, 250, 18, Component.literal("home"));
+        homeBox.setMaxLength(240);
+        homeBox.setValue(firstCommand(threshold));
+        homeBox.setResponder(text -> {
+            setHookCommand(threshold, text, waitSeconds(threshold));
+        });
+        this.addRenderableWidget(homeBox);
+
+        this.addRenderableWidget(new StringWidget(cx + 45, 80, 60, 10,
+                Component.literal("§7等（秒）"), this.font));
+        EditBox waitBox = new EditBox(this.font, cx + 105, 94, 50, 18, Component.literal("3"));
+        waitBox.setMaxLength(2);
+        waitBox.setValue(String.valueOf(waitSeconds(threshold)));
+        waitBox.setResponder(text -> {
+            setHookCommand(threshold, firstCommand(threshold), parseInt(text, waitSeconds(threshold)));
+        });
+        this.addRenderableWidget(waitBox);
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("自动找附近箱子：" + (config.autoFindChest ? "§a开" : "§7关")),
+                b -> {
+                    config.autoFindChest = !config.autoFindChest;
+                    config.save();
+                    refreshLater();
+                }).bounds(cx - 220, 118, 165, 18).build());
+
+        this.addRenderableWidget(new StringWidget(cx - 45, 122, 70, 10,
+                Component.literal("§7半径（区块）"), this.font));
+        EditBox radiusBox = new EditBox(this.font, cx + 35, 118, 45, 18, Component.literal("2"));
+        radiusBox.setMaxLength(1);
+        radiusBox.setValue(String.valueOf(config.chestScanRadius));
+        radiusBox.setResponder(text -> {
+            config.chestScanRadius = Math.max(1, Math.min(6, parseInt(text, config.chestScanRadius)));
+            config.save();
+        });
+        this.addRenderableWidget(radiusBox);
+
+        this.addRenderableWidget(new StringWidget(labelX, 142, labelW, 10,
+                Component.literal("§7回原位指令（支持 {x} {y} {z}；例 tppos {x} {y} {z}）"), this.font));
+        EditBox backBox = new EditBox(this.font, cx - 220, 156, 440, 18, Component.literal("back"));
+        backBox.setMaxLength(240);
+        backBox.setValue(firstCommand(post));
+        backBox.setResponder(text -> {
+            setHookCommand(post, text, waitSeconds(post));
+        });
+        this.addRenderableWidget(backBox);
+
+        this.addRenderableWidget(new StringWidget(cx - 220, 178, 160, 10,
+                Component.literal("§7回原位后等待（秒）"), this.font));
+        EditBox backWaitBox = new EditBox(this.font, cx + 35, 174, 45, 18, Component.literal("2"));
+        backWaitBox.setMaxLength(2);
+        backWaitBox.setValue(String.valueOf(waitSeconds(post)));
+        backWaitBox.setResponder(text -> {
+            setHookCommand(post, firstCommand(post), parseInt(text, waitSeconds(post)));
+        });
+        this.addRenderableWidget(backWaitBox);
+
+        this.addRenderableWidget(new StringWidget(labelX, 196, labelW, 10,
+                Component.literal("§8此页写入“攒够矿物 / 回箱后”事件；会把这两个事件切到指令模式。"), this.font));
+    }
+
+    private static String firstCommand(MinerConfig.Hook hook) {
+        if (hook == null || hook.commands == null || hook.commands.isEmpty()) {
+            return "";
+        }
+        return String.join("|", hook.commands);
+    }
+
+    private static int waitSeconds(MinerConfig.Hook hook) {
+        if (hook == null) {
+            return 1;
+        }
+        return Math.max(0, Math.min(30, (hook.settleTicks + 10) / 20));
+    }
+
+    private void setHookCommand(MinerConfig.Hook hook, String raw, int seconds) {
+        if (hook == null) {
+            return;
+        }
+        hook.enabled = true;
+        hook.action = "command";
+        hook.commands.clear();
+        if (raw != null) {
+            for (String part : raw.split("\\|")) {
+                String cmd = part.trim();
+                if (!cmd.isEmpty()) {
+                    hook.commands.add(cmd);
+                }
+            }
+        }
+        hook.settleTicks = Math.max(0, Math.min(600, seconds * 20));
+        config().save();
     }
 
     // ------------------------------------------------------------ 第四页：事件脚本

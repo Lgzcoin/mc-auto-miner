@@ -106,6 +106,12 @@ public class MinerConfig {
     /** 认为“已经到箱子旁边”的判定半径。 */
     public int returnRange = 2;
 
+    /** 回箱时自动扫描附近容器，不用提前用 C 键记录箱子坐标。 */
+    public boolean autoFindChest = false;
+
+    /** 自动找箱的扫描半径（区块，1 区块 = 16 格）。 */
+    public int chestScanRadius = 2;
+
     /** true：除工具装备与 keepItems 外，所有东西都存进箱子。 */
     public boolean depositAll = false;
 
@@ -332,6 +338,11 @@ public class MinerConfig {
             if (hook.commandDelayTicks > 200) hook.commandDelayTicks = 200;
             if (hook.settleTicks < 0) hook.settleTicks = 0;
             if (hook.settleTicks > 600) hook.settleTicks = 600;
+            // 攒够回箱常常伴随 /home 传送，空事件默认留 3 秒；用户改过就不动。
+            if (event == HookEvent.THRESHOLD && hook.commands.isEmpty() && hook.script.isBlank()
+                    && hook.settleTicks == 20) {
+                hook.settleTicks = 60;
+            }
         }
         // 1.13 的旧字段迁移到 PRE_DEPOSIT；已有 hooks 的配置不再覆盖。
         if (!hadHooks) {
@@ -347,6 +358,8 @@ public class MinerConfig {
         }
         if (returnRange < 1) returnRange = 1;
         if (returnRange > 6) returnRange = 6;
+        if (chestScanRadius < 1) chestScanRadius = 1;
+        if (chestScanRadius > 6) chestScanRadius = 6;
         if (recycle == null) recycle = new Recycle();
         if (recycle.pickDurabilityPercent < 0) recycle.pickDurabilityPercent = 0;
         if (recycle.pickDurabilityPercent > 90) recycle.pickDurabilityPercent = 90;
