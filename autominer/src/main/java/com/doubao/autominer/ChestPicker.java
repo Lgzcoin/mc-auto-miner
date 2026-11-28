@@ -39,16 +39,21 @@ public final class ChestPicker {
 
     /** 把上次准星指着的容器加进存矿列表。 */
     public static boolean addLastTarget(boolean notify) {
+        return addOrGetLastTarget(notify) != null;
+    }
+
+    /** 把上次准星指着的容器加进列表；已存在就直接返回，方便“指定回家箱”。 */
+    public static MinerConfig.ChestEntry addOrGetLastTarget(boolean notify) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null) {
-            return false;
+            return null;
         }
         if (lastTarget == null) {
             if (notify) {
                 message(player, "请先用准星对着箱子，再按 C 键（或打开菜单点“添加准星箱子”）。");
             }
-            return false;
+            return null;
         }
         MinerConfig config = AutoMiner.config();
         for (MinerConfig.ChestEntry entry : config.chests) {
@@ -56,7 +61,7 @@ public final class ChestPicker {
                 if (notify) {
                     message(player, "这个位置已经在列表里了：" + entry.describe());
                 }
-                return false;
+                return entry;
             }
         }
         String name = "箱子" + (config.chests.size() + 1);
@@ -66,7 +71,7 @@ public final class ChestPicker {
         if (notify) {
             message(player, "已记录存矿点“" + name + "” → " + entry.describe());
         }
-        return true;
+        return entry;
     }
 
     public static void message(LocalPlayer player, String text) {

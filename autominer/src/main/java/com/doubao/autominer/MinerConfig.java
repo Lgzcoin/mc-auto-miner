@@ -109,6 +109,9 @@ public class MinerConfig {
     /** 回箱时自动扫描附近容器，不用提前用 C 键记录箱子坐标。 */
     public boolean autoFindChest = false;
 
+    /** 指定回家回箱用的箱子名（来自 chests 列表）；空 = 自动找/按列表走。 */
+    public String homeChestName = "";
+
     /** 自动找箱的扫描半径（区块，1 区块 = 16 格）。 */
     public int chestScanRadius = 2;
 
@@ -358,6 +361,7 @@ public class MinerConfig {
         }
         if (returnRange < 1) returnRange = 1;
         if (returnRange > 6) returnRange = 6;
+        if (homeChestName == null) homeChestName = "";
         if (chestScanRadius < 1) chestScanRadius = 1;
         if (chestScanRadius > 6) chestScanRadius = 6;
         if (recycle == null) recycle = new Recycle();

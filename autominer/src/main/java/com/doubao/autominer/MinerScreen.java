@@ -288,11 +288,13 @@ public class MinerScreen extends Screen {
         int labelX = cx - labelW / 2;
 
         this.addRenderableWidget(new StringWidget(labelX, 6, labelW, 12,
-                Component.literal("§e回家回箱  §7（攒够 → 回家 → 等 3 秒 → 找箱存矿 → 回原位）"), this.font));
+                Component.literal("§e回家回箱  §7（攒够 → 回家 → 等指定秒数 → 存到指定箱 → 回原位）"), this.font));
 
         this.addRenderableWidget(Button.builder(Component.literal("预设：远古残骸"), b -> {
             config.depositTriggerItem = "minecraft:ancient_debris";
             config.depositTriggerCount = 64;
+            threshold.settleTicks = 60;
+            post.settleTicks = 60;
             if (!config.mineBlocks.contains("minecraft:ancient_debris")) {
                 config.mineBlocks.add("minecraft:ancient_debris");
             }
@@ -346,32 +348,34 @@ public class MinerScreen extends Screen {
         waitBox.setMaxLength(2);
         waitBox.setValue(String.valueOf(waitSeconds(threshold)));
         waitBox.setResponder(text -> {
-            setHookCommand(threshold, firstCommand(threshold), parseInt(text, waitSeconds(threshold)));
+            int seconds = parseInt(text, waitSeconds(threshold));
+            setHookCommand(threshold, firstCommand(threshold), seconds);
+            setHookCommand(post, firstCommand(post), seconds);
         });
         this.addRenderableWidget(waitBox);
 
-        this.addRenderableWidget(Button.builder(
-                Component.literal("自动找附近箱子：" + (config.autoFindChest ? "§a开" : "§7关")),
-                b -> {
-                    config.autoFindChest = !config.autoFindChest;
-                    config.save();
-                    refreshLater();
-                }).bounds(cx - 220, 118, 165, 18).build());
+        this.addRenderableWidget(new StringWidget(labelX, 118, labelW, 10,
+                Component.literal("§7回家箱（点按钮循环：自动找 → 已记录箱子）"), this.font));
+        this.addRenderableWidget(Button.builder(Component.literal(homeChestLabel(config)), b -> {
+            cycleHomeChest(1);
+        }).bounds(cx - 220, 132, 270, 18).build());
 
-        this.addRenderableWidget(new StringWidget(cx - 45, 122, 70, 10,
-                Component.literal("§7半径（区块）"), this.font));
-        EditBox radiusBox = new EditBox(this.font, cx + 35, 118, 45, 18, Component.literal("2"));
-        radiusBox.setMaxLength(1);
-        radiusBox.setValue(String.valueOf(config.chestScanRadius));
-        radiusBox.setResponder(text -> {
-            config.chestScanRadius = Math.max(1, Math.min(6, parseInt(text, config.chestScanRadius)));
-            config.save();
-        });
-        this.addRenderableWidget(radiusBox);
+        this.addRenderableWidget(Button.builder(Component.literal("用准星箱子"), b -> {
+            MinerConfig.ChestEntry entry = ChestPicker.addOrGetLastTarget(true);
+            if (entry != null) {
+                config.homeChestName = entry.name;
+                config.autoFindChest = false;
+                config.save();
+                refreshLater();
+            }
+        }).bounds(cx + 60, 132, 110, 18).build());
 
-        this.addRenderableWidget(new StringWidget(labelX, 142, labelW, 10,
+        this.addRenderableWidget(new StringWidget(labelX, 154, labelW, 10,
+                Component.literal("§8准星对准箱子再点右侧按钮，可直接把那个箱子设为回家箱。"), this.font));
+
+        this.addRenderableWidget(new StringWidget(labelX, 172, labelW, 10,
                 Component.literal("§7回原位指令（支持 {x} {y} {z}；例 tppos {x} {y} {z}）"), this.font));
-        EditBox backBox = new EditBox(this.font, cx - 220, 156, 440, 18, Component.literal("back"));
+        EditBox backBox = new EditBox(this.font, cx - 220, 186, 440, 18, Component.literal("back"));
         backBox.setMaxLength(240);
         backBox.setValue(firstCommand(post));
         backBox.setResponder(text -> {
@@ -379,18 +383,42 @@ public class MinerScreen extends Screen {
         });
         this.addRenderableWidget(backBox);
 
-        this.addRenderableWidget(new StringWidget(cx - 220, 178, 160, 10,
-                Component.literal("§7回原位后等待（秒）"), this.font));
-        EditBox backWaitBox = new EditBox(this.font, cx + 35, 174, 45, 18, Component.literal("2"));
-        backWaitBox.setMaxLength(2);
-        backWaitBox.setValue(String.valueOf(waitSeconds(post)));
-        backWaitBox.setResponder(text -> {
-            setHookCommand(post, firstCommand(post), parseInt(text, waitSeconds(post)));
-        });
-        this.addRenderableWidget(backWaitBox);
+        this.addRenderableWidget(new StringWidget(labelX, 208, labelW, 10,
+                Component.literal("§8等待秒数对“回家后”和“回原位后”都生效。"), this.font));
+    }
 
-        this.addRenderableWidget(new StringWidget(labelX, 196, labelW, 10,
-                Component.literal("§8此页写入“攒够矿物 / 回箱后”事件；会把这两个事件切到指令模式。"), this.font));
+    /** 回家箱按钮：自动找 → 箱子1 → 箱子2 → … → 自动找。 */
+    private void cycleHomeChest(int delta) {
+        MinerConfig config = config();
+        int total = config.chests.size() + 1;
+        int current = 0;
+        for (int i = 0; i < config.chests.size(); i++) {
+            if (config.chests.get(i).name.equals(config.homeChestName)) {
+                current = i + 1;
+                break;
+            }
+        }
+        int next = Math.floorMod(current + delta, total);
+        if (next == 0) {
+            config.homeChestName = "";
+            config.autoFindChest = true;
+        } else {
+            config.homeChestName = config.chests.get(next - 1).name;
+            config.autoFindChest = false;
+        }
+        config.save();
+        refreshLater();
+    }
+
+    private static String homeChestLabel(MinerConfig config) {
+        if (config.homeChestName == null || config.homeChestName.isBlank()) {
+            return "§a自动找附近箱子";
+        }
+        MinerConfig.ChestEntry entry = config.chestByName(config.homeChestName);
+        if (entry == null) {
+            return "§c箱子已删除：" + config.homeChestName;
+        }
+        return "§b" + entry.name + " §7(" + entry.x + ", " + entry.y + ", " + entry.z + ")";
     }
 
     private static String firstCommand(MinerConfig.Hook hook) {

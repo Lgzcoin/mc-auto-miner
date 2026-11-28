@@ -225,9 +225,16 @@ public final class MinerController {
             config.save();
             return;
         }
-        message("开始自动采矿，已启用 " + config.mineBlocks.size() + " 种矿石、"
-                + (config.autoFindChest ? "自动找附近箱子" : config.chests.size() + " 个箱子") + "。");
-        if (config.chests.isEmpty() && !config.autoFindChest) {
+        String dest;
+        if (config.homeChestName != null && !config.homeChestName.isBlank()) {
+            dest = "指定回家箱“" + config.homeChestName + "”";
+        } else if (config.autoFindChest) {
+            dest = "自动找附近箱子";
+        } else {
+            dest = config.chests.size() + " 个箱子";
+        }
+        message("开始自动采矿，已启用 " + config.mineBlocks.size() + " 种矿石、" + dest + "。");
+        if (config.chests.isEmpty() && !config.autoFindChest && (config.homeChestName == null || config.homeChestName.isBlank())) {
             message("提醒：还没指定箱子，挖满后不会自动存矿。用 /am chest add <名字> 添加。");
         }
         if (!hasPickaxe(Minecraft.getInstance().player)) {
@@ -505,7 +512,7 @@ public final class MinerController {
         sparePickTried = false;
         pendingDepositReason = reason;
 
-        if (config.chests.isEmpty() && !config.autoFindChest) {
+        if (config.chests.isEmpty() && !config.autoFindChest && (config.homeChestName == null || config.homeChestName.isBlank())) {
             message("要回箱了（" + reason + "），但还没配置箱子。用 /am chest add <名字> 对着箱子添加。");
             config.enabled = false;
             config.save();
@@ -760,7 +767,9 @@ public final class MinerController {
         }
         MinerConfig.ChestEntry entry = pickChest(level);
         if (entry == null) {
-            if (config.autoFindChest) {
+            if (config.homeChestName != null && !config.homeChestName.isBlank()) {
+                message("指定的回家箱“" + config.homeChestName + "”不存在或已经满了，暂时停下。");
+            } else if (config.autoFindChest) {
                 message("附近 " + Math.max(1, Math.min(6, config.chestScanRadius))
                         + " 区块内没找到有空位的箱子，暂时停下。放好箱子后 /am start。");
             } else {
@@ -795,7 +804,7 @@ public final class MinerController {
             return "攒够";
         }
         if (config.recycle != null && config.recycle.enabled
-                && (!config.chests.isEmpty() || config.autoFindChest)) {
+                && (!config.chests.isEmpty() || config.autoFindChest || (config.homeChestName != null && !config.homeChestName.isBlank()))) {
             int pct = pickPercent(player);
             if (config.recycle.pickDurabilityPercent > 0 && pct >= 0 && pct <= config.recycle.pickDurabilityPercent) {
                 return "镐子耐久 " + pct + "%";
@@ -1072,7 +1081,7 @@ public final class MinerController {
      * 这时不能在基地原地开挖，直接停下来等人工处理。
      */
     private void failDeposit(String reason) {
-        if (config.autoFindChest) {
+        if (config.autoFindChest || (config.homeChestName != null && !config.homeChestName.isBlank())) {
             message(reason + "，已停在原地，不会在回家点乱挖。处理好后 /am start。");
             config.enabled = false;
             config.save();
@@ -1097,6 +1106,13 @@ public final class MinerController {
     }
 
     private MinerConfig.ChestEntry pickChest(ClientLevel level) {
+        if (config.homeChestName != null && !config.homeChestName.isBlank()) {
+            MinerConfig.ChestEntry fixed = config.chestByName(config.homeChestName);
+            if (fixed == null || !hasFreeSpace(level, fixed.pos())) {
+                return null;
+            }
+            return fixed;
+        }
         if (config.autoFindChest) {
             List<MinerConfig.ChestEntry> nearby = scanNearbyChests(level);
             if (!nearby.isEmpty()) {
