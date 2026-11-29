@@ -15,6 +15,8 @@
 - 回箱保留数量：按物品指定“最少留几个在身上”，例如远古残骸留 1 个，只存多出来的（1.15.9）
 - 行为准则弹窗自动同意
 - 挖矿：接 Baritone 寻路，按矿种清单开挖；背包快满或到时间自动走到存矿箱存放，循环
+- 采石模式：`/am quarry on|off` 或 M 界面切换，优先清石头、岩土、沙砾和常见树木；自动选镐、冲刺和下坡，破块速度保持原版
+- 熔炉链路：`/am get 平滑石` 会递归列出圆石 → 石头 → 平滑石及燃料，并在附近已有熔炉自动投喂、取产物
 - 开荒：进服 → 发你设的指令（如 `/home base`）→ 寻路到基地/矿点 → 到了才开挖
 - 状态上报：每秒写一份 `autominer_status.txt`（画面、维度、坐标、血饱、在做什么、登录状态、心跳）
 
@@ -44,7 +46,7 @@
 
 ## 安装
 
-1. 把 `dist/autominer-1.15.9.jar` 放进 `.minecraft/mods/`
+1. 把 `dist/autominer-1.15.13.jar` 放进 `.minecraft/mods/`
 2. 放入对应 26.2 的 Fabric API 和 `baritone-api-fabric` jar
 3. 把 `multi/` 整个文件夹放到桌面，双击 `启动多开.bat`
 
@@ -52,7 +54,7 @@
 
 详细操作见 `multi/启动方式说明.txt`。
 
-最新多开包：`https://github.com/Lgzcoin/mc-auto-miner/releases/tag/v1.15.11`（`multi-launcher-1.15.11.zip`）。
+最新多开包：`https://github.com/Lgzcoin/mc-auto-miner/releases/tag/v1.15.13`（`multi-launcher-1.15.13.zip`）。
 
 ## 从源码构建
 
