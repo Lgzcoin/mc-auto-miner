@@ -63,6 +63,7 @@ public final class MinerController {
     private int chestIndex = 0;
     private int walkRetries = 0;
     private int emptyPasses = 0;
+    private boolean keepWarned = false;
     private int mineIdleTicks = 0;
     private int mineRestarts = 0;
     private BlockPos targetChest = null;
@@ -893,6 +894,7 @@ public final class MinerController {
             state = State.DEPOSITING;
             stateTicks = 0;
             emptyPasses = 0;
+            keepWarned = false;
             return;
         }
 
@@ -962,8 +964,26 @@ public final class MinerController {
                 continue; // 跳过盔甲与副手
             }
             ItemStack stack = slot.getItem();
-            if (stack.isEmpty() || !shouldDeposit(stack)) {
+            if (stack.isEmpty()) {
                 continue;
+            }
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            int keep = config.keepAmount(id);
+            int total = countItem(player, id);
+            if (keep > 0 && total > keep) {
+                int reserve = keep - (total - stack.getCount());
+                if (reserve > 0 && stack.getCount() > reserve) {
+                    if (moveKeepingReserve(mc, player, menu, slot, reserve)) {
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            if (!shouldDeposit(player, stack)) {
+                continue;
+            }
+            if (!menuHasRoom(menu, player, stack)) {
+                return false;
             }
             mc.gameMode.handleContainerInput(menu.containerId, slot.index, 0, ContainerInput.QUICK_MOVE, player);
             return true;
@@ -971,8 +991,12 @@ public final class MinerController {
         return false;
     }
 
-    private boolean shouldDeposit(ItemStack stack) {
+    private boolean shouldDeposit(LocalPlayer player, ItemStack stack) {
         String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+        int keep = config.keepAmount(id);
+        if (keep > 0 && countItem(player, id) <= keep) {
+            return false;
+        }
         if (config.depositItems.contains(id)) {
             return true;
         }
@@ -984,6 +1008,57 @@ public final class MinerController {
         }
         // 不可堆叠的基本都是工具/装备/药水，留在身上
         return stack.getMaxStackSize() > 1;
+    }
+
+    /**
+     * 把 excess 存进箱子，同时在本背包留 reserve 个同样的物品。
+     * 只对堆叠物品用；没有空格时不动这组，避免把要留的那一个也存掉。
+     */
+    private boolean moveKeepingReserve(Minecraft mc, LocalPlayer player, AbstractContainerMenu menu,
+                                       Slot source, int reserve) {
+        int empty = findEmptyInventorySlot(menu, player);
+        if (empty < 0) {
+            if (!keepWarned) {
+                keepWarned = true;
+                message("背包没有空格，暂时无法留出保留数量，这组先不存。");
+            }
+            return false;
+        }
+        if (!menuHasRoom(menu, player, source.getItem())) {
+            return false;
+        }
+        // 拿起整组
+        mc.gameMode.handleContainerInput(menu.containerId, source.index, 0, ContainerInput.PICKUP, player);
+        // 右键空位一格一格放，留下 reserve 个
+        for (int i = 0; i < reserve; i++) {
+            mc.gameMode.handleContainerInput(menu.containerId, empty, 1, ContainerInput.PICKUP, player);
+        }
+        // 剩下的放回原格，再整组移进箱子
+        mc.gameMode.handleContainerInput(menu.containerId, source.index, 0, ContainerInput.PICKUP, player);
+        mc.gameMode.handleContainerInput(menu.containerId, source.index, 0, ContainerInput.QUICK_MOVE, player);
+        return true;
+    }
+
+    private int findEmptyInventorySlot(AbstractContainerMenu menu, LocalPlayer player) {
+        for (Slot slot : menu.slots) {
+            if (slot.container != player.getInventory()) continue;
+            if (slot.getContainerSlot() >= 36) continue;
+            if (slot.getItem().isEmpty()) return slot.index;
+        }
+        return -1;
+    }
+
+    /** 箱子/容器里有没有空位或可叠加的空间。 */
+    private boolean menuHasRoom(AbstractContainerMenu menu, LocalPlayer player, ItemStack stack) {
+        for (Slot slot : menu.slots) {
+            if (slot.container == player.getInventory()) continue;
+            ItemStack target = slot.getItem();
+            if (target.isEmpty()) return true;
+            if (ItemStack.isSameItemSameComponents(target, stack) && target.getCount() < target.getMaxStackSize()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 从打开的箱子里拿一把镐，拿到手后自动切到那一格。 */

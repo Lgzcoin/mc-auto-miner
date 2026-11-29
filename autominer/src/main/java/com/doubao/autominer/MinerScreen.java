@@ -9,7 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * 图形界面：M 键打开，分五页（挖矿种类 / 存矿箱子 / 设置与运行 / 事件脚本 / 回家回箱）。
+ * 图形界面：M 键打开，分六页（挖矿种类 / 存矿箱子 / 设置与运行 / 事件脚本 / 回家回箱 / 保留数量）。
  * 只用原版控件，不自己画文字，避免不同渲染后端的兼容问题。
  */
 public class MinerScreen extends Screen {
@@ -41,20 +41,21 @@ public class MinerScreen extends Screen {
             case 1 -> initChests(cx);
             case 2 -> initSettings(cx);
             case 3 -> initHooks(cx);
-            default -> initReturnHome(cx);
+            case 4 -> initReturnHome(cx);
+            default -> initKeep(cx);
         }
 
         // 底部翻页
         this.addRenderableWidget(Button.builder(Component.literal("◀ 上一页"), b -> {
-            page = (page + 4) % 5;
+            page = (page + 5) % 6;
             refreshLater();
         }).bounds(cx - 150, footerY, 90, 20).build());
 
         this.addRenderableWidget(new StringWidget(cx - 50, footerY + 6, 100, 10,
-                Component.literal("§8" + (page + 1) + " / 5"), this.font));
+                Component.literal("§8" + (page + 1) + " / 6"), this.font));
 
         this.addRenderableWidget(Button.builder(Component.literal("下一页 ▶"), b -> {
-            page = (page + 1) % 5;
+            page = (page + 1) % 6;
             refreshLater();
         }).bounds(cx + 60, footerY, 90, 20).build());
 
@@ -452,6 +453,79 @@ public class MinerScreen extends Screen {
         }
         hook.settleTicks = Math.max(0, Math.min(600, seconds * 20));
         config().save();
+    }
+
+    // ------------------------------------------------------------ 第六页：保留数量
+
+    private void initKeep(int cx) {
+        MinerConfig config = config();
+        int labelW = Math.min(440, this.width - 30);
+        int labelX = cx - labelW / 2;
+
+        this.addRenderableWidget(new StringWidget(labelX, 8, labelW, 10,
+                Component.literal("§e回箱保留  §7（指定每个物品最少留几个在身上）"), this.font));
+        this.addRenderableWidget(new StringWidget(labelX, 30, labelW, 10,
+                Component.literal("§8例：远古残骸填 1，回箱时只存多出来的，留 1 个不存。"), this.font));
+
+        int rowY = 48;
+        int shown = 0;
+        for (var e : config.keepAmounts.entrySet()) {
+            if (shown >= 5) break;
+            String key = e.getKey();
+            int y = rowY + shown * 20;
+            this.addRenderableWidget(new StringWidget(cx - 220, y + 5, 250, 10,
+                    Component.literal("§f" + key), this.font));
+            EditBox count = new EditBox(this.font, cx + 38, y, 45, 18, Component.literal("1"));
+            count.setMaxLength(2);
+            count.setValue(String.valueOf(Math.max(1, e.getValue() == null ? 1 : e.getValue())));
+            count.setResponder(text -> {
+                int value = parseInt(text, 1);
+                config.keepAmounts.put(key, Math.max(1, Math.min(64, value)));
+                config.keepAmountsConfigured = true;
+                config.save();
+            });
+            this.addRenderableWidget(count);
+            this.addRenderableWidget(Button.builder(Component.literal("§c✖"), b -> {
+                config.keepAmounts.remove(key);
+                config.keepAmountsConfigured = true;
+                config.save();
+                refreshLater();
+            }).bounds(cx + 92, y, 35, 18).build());
+            shown++;
+        }
+        if (config.keepAmounts.isEmpty()) {
+            this.addRenderableWidget(new StringWidget(labelX, 52, labelW, 10,
+                    Component.literal("§7还没有保留项，点下面“添加”或“预设”。"), this.font));
+        }
+
+        int addY = 156;
+        this.addRenderableWidget(new StringWidget(labelX, addY + 5, 70, 10,
+                Component.literal("§7物品"), this.font));
+        EditBox newId = new EditBox(this.font, cx - 150, addY, 200, 18, Component.literal("ancient_debris"));
+        newId.setMaxLength(64);
+        newId.setValue("ancient_debris");
+        this.addRenderableWidget(newId);
+        EditBox newCount = new EditBox(this.font, cx + 58, addY, 45, 18, Component.literal("1"));
+        newCount.setMaxLength(2);
+        newCount.setValue("1");
+        this.addRenderableWidget(newCount);
+        this.addRenderableWidget(Button.builder(Component.literal("添加"), b -> {
+            String raw = newId.getValue().trim().toLowerCase();
+            if (raw.isEmpty()) return;
+            String id = raw.contains(":") ? raw : "minecraft:" + raw;
+            int value = Math.max(1, Math.min(64, parseInt(newCount.getValue(), 1)));
+            config.keepAmounts.put(id, value);
+            config.keepAmountsConfigured = true;
+            config.save();
+            refreshLater();
+        }).bounds(cx + 110, addY, 55, 18).build());
+
+        this.addRenderableWidget(Button.builder(Component.literal("预设：远古残骸留 1 个"), b -> {
+            config.keepAmounts.put("minecraft:ancient_debris", 1);
+            config.keepAmountsConfigured = true;
+            config.save();
+            refreshLater();
+        }).bounds(cx - 220, 178, 210, 18).build());
     }
 
     // ------------------------------------------------------------ 第四页：事件脚本

@@ -10,7 +10,9 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 自动采矿助手的配置文件（config/autominer.json）。
@@ -187,6 +189,11 @@ public class MinerConfig {
     public List<String> depositItems = new ArrayList<>(DEFAULT_DROPS);
     public List<String> keepItems = new ArrayList<>(DEFAULT_KEEP);
 
+    /** 回箱时按物品保留的最小数量，例如 ancient_debris=1。 */
+    public Map<String, Integer> keepAmounts = new LinkedHashMap<>();
+    /** 老配置第一次加载时补上默认“留 1 个远古残骸”；用户清空后不再自动加回。 */
+    public boolean keepAmountsConfigured = false;
+
     public static class GuiLogin {
         /** 打开这个开关才会自动点菜单。 */
         public boolean enabled = false;
@@ -276,6 +283,26 @@ public class MinerConfig {
         if (mineBlocks == null) mineBlocks = new ArrayList<>(DEFAULT_ORES);
         if (depositItems == null) depositItems = new ArrayList<>(DEFAULT_DROPS);
         if (keepItems == null) keepItems = new ArrayList<>(DEFAULT_KEEP);
+        if (keepAmounts == null) keepAmounts = new LinkedHashMap<>();
+        if (!keepAmountsConfigured) {
+            keepAmountsConfigured = true;
+            if (keepAmounts.isEmpty()) {
+                keepAmounts.put("minecraft:ancient_debris", 1);
+            }
+        }
+        if (!keepAmounts.isEmpty()) {
+            Map<String, Integer> fixed = new LinkedHashMap<>();
+            for (Map.Entry<String, Integer> e : keepAmounts.entrySet()) {
+                String key = e.getKey();
+                if (key == null || key.isBlank()) continue;
+                key = key.trim().toLowerCase();
+                if (!key.contains(":")) key = "minecraft:" + key;
+                int amount = e.getValue() == null ? 0 : e.getValue();
+                if (amount < 1) continue;
+                fixed.put(key, Math.min(64, amount));
+            }
+            keepAmounts = fixed;
+        }
         if (autoAuthCommands == null) autoAuthCommands = "";
         if (onJoinCommands == null) onJoinCommands = new ArrayList<>();
         if (startPoint == null) startPoint = new ArrayList<>();
@@ -385,6 +412,13 @@ public class MinerConfig {
         } catch (Exception e) {
             AutoMiner.LOGGER.warn("保存 autominer.json 失败", e);
         }
+    }
+
+    /** 某个物品在回箱时要保留的数量；0 = 不保留。 */
+    public int keepAmount(String itemId) {
+        if (itemId == null || keepAmounts == null) return 0;
+        Integer value = keepAmounts.get(itemId);
+        return value == null ? 0 : Math.max(0, Math.min(64, value));
     }
 
     public ChestEntry chestByName(String name) {
