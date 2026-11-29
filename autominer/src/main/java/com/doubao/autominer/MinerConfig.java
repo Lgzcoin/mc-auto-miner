@@ -44,7 +44,32 @@ public class MinerConfig {
             "minecraft:torch", "minecraft:water_bucket", "minecraft:bread", "minecraft:cooked_beef"
     );
 
+    /** 采石/铲平模式要清掉的山体方块：石头、岩土、沙砾和常见树木。 */
+    public static final List<String> QUARRY_BLOCKS = List.of(
+            "minecraft:stone", "minecraft:cobblestone", "minecraft:deepslate", "minecraft:cobbled_deepslate",
+            "minecraft:granite", "minecraft:diorite", "minecraft:andesite",
+            "minecraft:dirt", "minecraft:grass_block", "minecraft:coarse_dirt",
+            "minecraft:sand", "minecraft:gravel", "minecraft:sandstone",
+            "minecraft:oak_log", "minecraft:birch_log", "minecraft:spruce_log", "minecraft:acacia_log",
+            "minecraft:dark_oak_log", "minecraft:cherry_log", "minecraft:jungle_log",
+            "minecraft:oak_leaves", "minecraft:birch_leaves", "minecraft:spruce_leaves",
+            "minecraft:acacia_leaves", "minecraft:dark_oak_leaves", "minecraft:cherry_leaves",
+            "minecraft:jungle_leaves"
+    );
+
+    /** 采石/铲平模式要收进箱子的掉落物。 */
+    public static final List<String> QUARRY_DROPS = List.of(
+            "minecraft:cobblestone", "minecraft:stone", "minecraft:cobbled_deepslate",
+            "minecraft:granite", "minecraft:diorite", "minecraft:andesite",
+            "minecraft:dirt", "minecraft:sand", "minecraft:gravel", "minecraft:sandstone",
+            "minecraft:oak_log", "minecraft:birch_log", "minecraft:spruce_log", "minecraft:acacia_log",
+            "minecraft:dark_oak_log", "minecraft:cherry_log", "minecraft:jungle_log"
+    );
+
     public boolean enabled = false;
+
+    /** 采石/铲平模式：优先清山体方块，而不是只找矿石。 */
+    public boolean quarryMode = false;
 
     /** 存矿目标箱子列表。 */
     public List<ChestEntry> chests = new ArrayList<>();

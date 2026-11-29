@@ -150,6 +150,13 @@ public class MinerScreen extends Screen {
                     config().save();
                     refreshLater();
                 }).bounds(cx + 5, bottomY, 150, 20).build());
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("采石模式：" + (config().quarryMode ? "开" : "关")),
+                b -> {
+                    controller().startQuarry(!config().quarryMode);
+                    refreshLater();
+                }).bounds(cx - 75, bottomY + 24, 150, 20).build());
     }
 
     // ------------------------------------------------------------ 1 回箱

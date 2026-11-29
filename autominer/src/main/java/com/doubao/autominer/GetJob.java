@@ -7,13 +7,19 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AbstractCraftingMenu;
+import net.minecraft.world.inventory.AbstractFurnaceMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -21,16 +27,22 @@ import java.util.function.Consumer;
  * /am get 的执行器：先挖够原料，再一格格合成，全程走状态机，避免卡死。
  */
 public final class GetJob {
-    private enum Phase { MINING, PREP, PLACE, CHECK, TAKE, DONE }
+    private enum Phase { MINING, SMELT, PREP, PLACE, CHECK, TAKE, DONE }
+
+    private enum FurnaceState { WALK, OPEN, FILL, WAIT }
 
     private final GetPlan plan;
     private final String targetItem;
     private final int targetQty;
     private final Consumer<String> messenger;
+    private final List<GetPlan.SmeltStep> smeltQueue;
 
     private Phase phase = Phase.MINING;
     private int mineIndex = 0;
     private int craftIndex = 0;
+    private int smeltIndex = 0;
+    private BlockPos furnacePos;
+    private FurnaceState furnaceState = FurnaceState.WALK;
     private int wait = 0;
     private int restarts = 0;
     private int attempts = 0;
@@ -46,6 +58,10 @@ public final class GetJob {
         this.targetItem = targetItem;
         this.targetQty = targetQty;
         this.messenger = messenger;
+        this.smeltQueue = new ArrayList<>();
+        for (int i = plan.smelts.size() - 1; i >= 0; i--) {
+            this.smeltQueue.add(plan.smelts.get(i));
+        }
     }
 
     public boolean finished() {
@@ -55,6 +71,7 @@ public final class GetJob {
     public String statusLabel() {
         return switch (phase) {
             case MINING -> "获取材料";
+            case SMELT -> "熔炼中";
             case PREP, PLACE, CHECK, TAKE -> "合成中";
             case DONE -> "已完成";
         };
@@ -66,6 +83,7 @@ public final class GetJob {
         }
         switch (phase) {
             case MINING -> tickMining(mc, player);
+            case SMELT -> tickSmelt(mc, player);
             case PREP -> tickPrep(mc, player);
             case PLACE -> tickPlace(mc, player);
             case CHECK -> tickCheck(mc, player);
@@ -79,7 +97,7 @@ public final class GetJob {
     private void tickMining(Minecraft mc, LocalPlayer player) {
         if (mineIndex >= plan.mines.size()) {
             BaritoneHook.cancelAll();
-            beginCrafts(player);
+            beginSmelts(player);
             return;
         }
         GetPlan.MineStep step = plan.mines.get(mineIndex);
@@ -135,6 +153,208 @@ public final class GetJob {
         phase = Phase.PREP;
         wait = 0;
         tableWarned = false;
+    }
+
+    // ------------------------------------------------------------ 熔炼
+
+    private void beginSmelts(LocalPlayer player) {
+        if (smeltIndex >= smeltQueue.size()) {
+            beginCrafts(player);
+            return;
+        }
+        stepStartCount = countItem(player, smeltQueue.get(smeltIndex).resultItem());
+        furnacePos = null;
+        furnaceState = FurnaceState.WALK;
+        phase = Phase.SMELT;
+        wait = 0;
+        attempts = 0;
+        stuckTicks = 0;
+    }
+
+    private void tickSmelt(Minecraft mc, LocalPlayer player) {
+        if (mc.level == null) {
+            fail("世界还没加载。");
+            return;
+        }
+        GetPlan.SmeltStep step = smeltQueue.get(smeltIndex);
+        if (countItem(player, step.inputItem()) < step.qty()) {
+            fail("熔炼前原料不够：" + shortName(step.inputItem()) + " 需要 " + step.qty() + " 个。");
+            return;
+        }
+
+        switch (furnaceState) {
+            case WALK -> tickSmeltWalk(mc, player, step);
+            case OPEN -> tickSmeltOpen(mc, player, step);
+            case FILL -> tickSmeltFill(mc, player, step);
+            case WAIT -> tickSmeltWait(mc, player, step);
+        }
+    }
+
+    private void tickSmeltWalk(Minecraft mc, LocalPlayer player, GetPlan.SmeltStep step) {
+        if (furnacePos == null) {
+            furnacePos = findFurnace(mc, player, 24);
+        }
+        if (furnacePos == null) {
+            stuckTicks++;
+            if (stuckTicks > 40) {
+                fail("附近 24 格没找到熔炉，先放一个熔炉再跑 /am get。");
+            }
+            return;
+        }
+        double dist = player.distanceToSqr(furnacePos.getX() + 0.5, furnacePos.getY() + 0.5, furnacePos.getZ() + 0.5);
+        if (dist > 3.5 * 3.5) {
+            if (!BaritoneHook.isPathing()) {
+                BaritoneHook.walkTo(furnacePos, 3);
+            }
+            stuckTicks++;
+            if (stuckTicks > 20 * 40) {
+                fail("走不到熔炉附近，先检查路是不是被挡住了。");
+            }
+            return;
+        }
+        furnaceState = FurnaceState.OPEN;
+        wait = 2;
+        stuckTicks = 0;
+    }
+
+    private void tickSmeltOpen(Minecraft mc, LocalPlayer player, GetPlan.SmeltStep step) {
+        if (player.containerMenu instanceof AbstractFurnaceMenu menu) {
+            containerId = menu.containerId;
+            furnaceState = FurnaceState.FILL;
+            wait = 2;
+            stuckTicks = 0;
+            return;
+        }
+        if (wait > 0) {
+            wait--;
+            return;
+        }
+        if (furnacePos != null && stuckTicks % 10 == 1) {
+            Vec3 hit = Vec3.atCenterOf(furnacePos);
+            mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(hit, Direction.UP, furnacePos, false));
+        }
+        stuckTicks++;
+        if (stuckTicks > 20 * 20) {
+            fail("熔炉界面打不开，可能没有使用权限或被方块挡住。");
+        }
+    }
+
+    private void tickSmeltFill(Minecraft mc, LocalPlayer player, GetPlan.SmeltStep step) {
+        if (!(player.containerMenu instanceof AbstractFurnaceMenu menu)) {
+            furnaceState = FurnaceState.OPEN;
+            return;
+        }
+        containerId = menu.containerId;
+
+        ItemStack result = menu.getSlot(AbstractFurnaceMenu.RESULT_SLOT).getItem();
+        if (!result.isEmpty()) {
+            takeFurnaceResult(mc, player, menu);
+            return;
+        }
+
+        int inputCount = menu.getSlot(AbstractFurnaceMenu.INGREDIENT_SLOT).getItem().getCount();
+        if (inputCount < step.qty()) {
+            moveInventoryItem(mc, player, menu, step.inputItem());
+        }
+        ItemStack fuel = menu.getSlot(AbstractFurnaceMenu.FUEL_SLOT).getItem();
+        if (fuel.isEmpty()) {
+            moveInventoryItem(mc, player, menu, step.fuelItem());
+        }
+        furnaceState = FurnaceState.WAIT;
+        wait = 10;
+        stuckTicks = 0;
+    }
+
+    private void tickSmeltWait(Minecraft mc, LocalPlayer player, GetPlan.SmeltStep step) {
+        if (wait > 0) {
+            wait--;
+            return;
+        }
+        if (!(player.containerMenu instanceof AbstractFurnaceMenu menu)) {
+            furnaceState = FurnaceState.OPEN;
+            return;
+        }
+        ItemStack result = menu.getSlot(AbstractFurnaceMenu.RESULT_SLOT).getItem();
+        if (!result.isEmpty()) {
+            takeFurnaceResult(mc, player, menu);
+            wait = 5;
+            return;
+        }
+
+        int produced = countItem(player, step.resultItem()) - stepStartCount;
+        if (produced >= step.qty()) {
+            message("熔炼完成：" + shortName(step.resultItem()) + " ×" + step.qty());
+            smeltIndex++;
+            beginSmelts(player);
+            return;
+        }
+
+        stuckTicks++;
+        if (stuckTicks > 20 * 180) {
+            fail("熔炉一直没产出，检查燃料、原料和熔炉是否被锁。");
+            return;
+        }
+        if (menu.getSlot(AbstractFurnaceMenu.INGREDIENT_SLOT).getItem().isEmpty()) {
+            moveInventoryItem(mc, player, menu, step.inputItem());
+        }
+        if (menu.getSlot(AbstractFurnaceMenu.FUEL_SLOT).getItem().isEmpty()) {
+            moveInventoryItem(mc, player, menu, step.fuelItem());
+        }
+    }
+
+    private void takeFurnaceResult(Minecraft mc, LocalPlayer player, AbstractFurnaceMenu menu) {
+        try {
+            mc.gameMode.handleContainerInput(menu.containerId, AbstractFurnaceMenu.RESULT_SLOT,
+                    0, ContainerInput.QUICK_MOVE, player);
+        } catch (Throwable t) {
+            AutoMiner.LOGGER.warn("取出熔炉产物失败", t);
+        }
+    }
+
+    private BlockPos findFurnace(Minecraft mc, LocalPlayer player, int radius) {
+        BlockPos center = player.blockPosition();
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (int dx = -radius; dx <= radius; dx++) {
+            for (int dy = -radius; dy <= radius; dy++) {
+                for (int dz = -radius; dz <= radius; dz++) {
+                    BlockPos pos = center.offset(dx, dy, dz);
+                    BlockEntity entity = mc.level.getBlockEntity(pos);
+                    if (!(entity instanceof AbstractFurnaceBlockEntity)) {
+                        continue;
+                    }
+                    double dist = player.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = pos;
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private boolean moveInventoryItem(Minecraft mc, LocalPlayer player, AbstractContainerMenu menu, String itemId) {
+        Identifier id = Identifier.tryParse(itemId);
+        if (id == null) {
+            return false;
+        }
+        for (Slot slot : menu.slots) {
+            if (slot.container != player.getInventory()) {
+                continue;
+            }
+            if (slot.getContainerSlot() >= 36) {
+                continue;
+            }
+            ItemStack stack = slot.getItem();
+            if (!stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).equals(id)) {
+                mc.gameMode.handleContainerInput(menu.containerId, slot.index, 0,
+                        ContainerInput.QUICK_MOVE, player);
+                return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------ 合成

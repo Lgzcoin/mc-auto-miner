@@ -114,6 +114,21 @@ public final class AutoMinerCommands {
                             AutoMiner.controller().stop(false);
                             return 1;
                         }))
+                .then(ClientCommands.literal("quarry")
+                        .executes(ctx -> {
+                            reply(ctx, AutoMiner.config().quarryMode
+                                    ? "采石模式：开（/am quarry off 切回普通挖矿）"
+                                    : "采石模式：关（/am quarry on 清山体方块）");
+                            return 1;
+                        })
+                        .then(ClientCommands.literal("on").executes(ctx -> {
+                            AutoMiner.controller().startQuarry(true);
+                            return 1;
+                        }))
+                        .then(ClientCommands.literal("off").executes(ctx -> {
+                            AutoMiner.controller().startQuarry(false);
+                            return 1;
+                        })))
                 .then(ClientCommands.literal("status")
                         .executes(AutoMinerCommands::status))
                 .then(ClientCommands.literal("get")
@@ -642,6 +657,7 @@ public final class AutoMinerCommands {
         builder.append("状态：").append(controller.state().label());
         builder.append("\n运行开关：").append(config.enabled ? "开" : "关");
         builder.append("\n矿石：").append(config.mineBlocks.size()).append(" 种");
+        builder.append("\n采石模式：").append(config.quarryMode ? "开" : "关");
         builder.append("\n箱子：").append(config.chests.size()).append(" 个");
         builder.append("\n回箱条件：").append(controller.depositTriggerLabel());
         builder.append("\n定时回箱：").append(config.intervalSeconds == 0 ? "关闭" : config.intervalSeconds + " 秒");

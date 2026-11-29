@@ -275,12 +275,54 @@ public final class MinerController {
                 summary.append(shortName(step.itemId())).append(" ").append(step.qty()).append(" 个");
             }
         }
+        if (!plan.smelts.isEmpty()) {
+            summary.append("；熔炼 ");
+            for (int i = 0; i < plan.smelts.size(); i++) {
+                GetPlan.SmeltStep step = plan.smelts.get(i);
+                if (i > 0) {
+                    summary.append("、");
+                }
+                summary.append(shortName(step.inputItem())).append("→").append(shortName(step.resultItem()));
+            }
+        }
         if (!plan.crafts.isEmpty()) {
             summary.append("；再合成 ").append(plan.crafts.size()).append(" 步");
         }
         message(summary.toString());
+        if (!plan.smelts.isEmpty()) {
+            message("会先到附近现有熔炉自动投喂原料、燃料并取产物；不会复制或刷取物品。");
+        }
         getJob = new GetJob(plan, itemId, count, this::message);
         state = State.IDLE;
+    }
+
+    /** 采石/铲平模式：清山体方块；off 切回普通矿石清单。 */
+    public void startQuarry(boolean on) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || mc.level == null) {
+            message("还没进世界，先别急。");
+            return;
+        }
+        if (!BaritoneHook.available()) {
+            message("男中音不可用（" + BaritoneHook.status().label + "），输入 /am diag 查原因。");
+            return;
+        }
+        finishStop(true);
+        config.quarryMode = on;
+        config.mineBlocks.clear();
+        config.depositItems.clear();
+        if (on) {
+            config.mineBlocks.addAll(MinerConfig.QUARRY_BLOCKS);
+            config.depositItems.addAll(MinerConfig.QUARRY_DROPS);
+        } else {
+            config.mineBlocks.addAll(MinerConfig.DEFAULT_ORES);
+            config.depositItems.addAll(MinerConfig.DEFAULT_DROPS);
+        }
+        config.save();
+        start();
+        if (on) {
+            message("采石模式已开：优先清石头、岩土、沙砾和常见树木；破块速度保持原版，避免顶到服务器延迟。");
+        }
     }
 
     public GetJob getJob() {
@@ -297,7 +339,7 @@ public final class MinerController {
             return;
         }
         BaritoneHook.cancelAll();
-        BaritoneHook.startMine(config.mineBlocks);
+        BaritoneHook.startMine(config.mineBlocks, config.quarryMode);
         stateTicks = 0;
     }
 
@@ -431,7 +473,7 @@ public final class MinerController {
         stateTicks = 0;
         mineIdleTicks = 0;
         mineRestarts = 0;
-        if (!BaritoneHook.startMine(config.mineBlocks)) {
+        if (!BaritoneHook.startMine(config.mineBlocks, config.quarryMode)) {
             message("Baritone 启动挖矿失败，请检查男中音是否正常工作。");
             stop(true);
         }
@@ -497,7 +539,7 @@ public final class MinerController {
                 }
                 mineRestarts++;
                 mineIdleTicks = 0;
-                if (!BaritoneHook.startMine(config.mineBlocks)) {
+                if (!BaritoneHook.startMine(config.mineBlocks, config.quarryMode)) {
                     message("Baritone 挖矿中断，停止任务。");
                     stop(true);
                     return;
@@ -1182,7 +1224,7 @@ public final class MinerController {
         mineRestarts = 0;
         state = State.MINING;
         stateTicks = 0;
-        BaritoneHook.startMine(config.mineBlocks);
+        BaritoneHook.startMine(config.mineBlocks, config.quarryMode);
     }
 
     private MinerConfig.ChestEntry pickChest(ClientLevel level) {

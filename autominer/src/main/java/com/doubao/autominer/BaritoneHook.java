@@ -111,6 +111,11 @@ public final class BaritoneHook {
 
     /** 开始按矿石清单挖矿；数量 0 = 一直挖到被我们叫停。 */
     public static boolean startMine(List<String> blockIds) {
+        return startMine(blockIds, false);
+    }
+
+    /** 采石模式：打开自动选镐、冲刺和对角下坡，减少来回绕路；不改破块速度，避免触发服务器延迟/反作弊。 */
+    public static boolean startMine(List<String> blockIds, boolean fast) {
         if (!available()) {
             return false;
         }
@@ -124,6 +129,13 @@ public final class BaritoneHook {
             baritone.api.Settings settings = baritone.api.BaritoneAPI.getSettings();
             settings.mineScanDroppedItems.value = true;
             settings.allowBreak.value = true;
+            if (fast) {
+                settings.autoTool.value = true;
+                settings.allowSprint.value = true;
+                settings.allowParkour.value = true;
+                settings.allowDiagonalDescend.value = true;
+                settings.mineGoalUpdateInterval.value = 1;
+            }
             baritone().getMineProcess().mineByName(0, names);
             return true;
         } catch (Throwable t) {

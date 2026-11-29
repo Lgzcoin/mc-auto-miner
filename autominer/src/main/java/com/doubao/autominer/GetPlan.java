@@ -13,6 +13,7 @@ import net.minecraft.world.item.crafting.display.RecipeDisplayEntry;
 import net.minecraft.world.item.crafting.display.RecipeDisplayId;
 import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
 import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
+import net.minecraft.world.item.crafting.display.SlotDisplay;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 import net.minecraft.world.level.Level;
 
@@ -39,12 +40,17 @@ public final class GetPlan {
         }
     }
 
+    /** 熔炼步骤：把 inputItem 烧成 resultItem；fuelItem 只是计划里的燃料建议。 */
+    public record SmeltStep(String resultItem, String inputItem, String fuelItem, int qty) {
+    }
+
     public final List<MineStep> mines = new ArrayList<>();
     public final List<CraftStep> crafts = new ArrayList<>();
+    public final List<SmeltStep> smelts = new ArrayList<>();
     public String error;
 
     public boolean ok() {
-        return error == null && (!mines.isEmpty() || !crafts.isEmpty());
+        return error == null && (!mines.isEmpty() || !crafts.isEmpty() || !smelts.isEmpty());
     }
 
     // ------------------------------------------------------------ 构建
@@ -64,7 +70,8 @@ public final class GetPlan {
         }
         plan.mines.addAll(builder.mines.values());
         plan.crafts.addAll(builder.crafts);
-        if (plan.mines.isEmpty() && plan.crafts.isEmpty()) {
+        plan.smelts.addAll(builder.smelts);
+        if (plan.mines.isEmpty() && plan.crafts.isEmpty() && plan.smelts.isEmpty()) {
             plan.error = "这个物品没法通过挖矿或合成获得。";
         }
         return plan;
@@ -75,6 +82,7 @@ public final class GetPlan {
         final ClientRecipeBook book;
         final Map<String, MineStep> mines = new LinkedHashMap<>();
         final List<CraftStep> crafts = new ArrayList<>();
+        final List<SmeltStep> smelts = new ArrayList<>();
         String error;
 
         Builder(Level level, ClientRecipeBook book) {
@@ -109,11 +117,13 @@ public final class GetPlan {
                 return true;
             }
 
-            // 2) 只能熔炼的，明确告诉他
+            // 2) 熔炼：先把这条烧录进计划，再继续递归找原料和燃料。
             RecipeDisplayEntry furnace = findFurnace(item);
             if (furnace != null) {
-                error = id.getPath() + " 只能靠熔炉熔炼，这个版本还不支持自动熔炼（材料可以手动烧）。";
-                return false;
+                if (!resolveFurnace(furnace, item, qty, stack)) {
+                    return false;
+                }
+                return true;
             }
 
             // 3) 合成：挑一个尺寸最小、原料都能解决的配方
@@ -167,6 +177,59 @@ public final class GetPlan {
                 }
             }
             return null;
+        }
+
+        private boolean resolveFurnace(RecipeDisplayEntry entry, Item result, int qty, List<Item> stack) {
+            FurnaceRecipeDisplay furnace = (FurnaceRecipeDisplay) entry.display();
+            List<ItemStack> inputs = resolveStacks(furnace.ingredient());
+            if (inputs.isEmpty()) {
+                error = "熔炉配方里读不到原料。";
+                return false;
+            }
+            Item input = inputs.get(0).getItem();
+
+            List<ItemStack> fuels = resolveStacks(furnace.fuel());
+            Item fuel = fuels.isEmpty()
+                    ? BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:coal"))
+                    : fuels.get(0).getItem();
+            if (fuel == null) {
+                fuel = BuiltInRegistries.ITEM.getValue(Identifier.parse("minecraft:coal"));
+            }
+
+            Identifier resultId = BuiltInRegistries.ITEM.getKey(result);
+            Identifier inputId = BuiltInRegistries.ITEM.getKey(input);
+            Identifier fuelId = BuiltInRegistries.ITEM.getKey(fuel);
+            if (resultId == null || inputId == null || fuelId == null) {
+                error = "熔炉配方里有未注册的物品。";
+                return false;
+            }
+            addSmelt(resultId.toString(), inputId.toString(), fuelId.toString(), qty);
+
+            if (!resolve(input, qty, stack)) {
+                return false;
+            }
+            // 粗略按 1 个煤烧 8 个原料估燃料，只用于计划数量。
+            int fuelQty = Math.max(1, (qty + 7) / 8);
+            return resolve(fuel, fuelQty, stack);
+        }
+
+        private void addSmelt(String result, String input, String fuel, int qty) {
+            for (int i = 0; i < smelts.size(); i++) {
+                SmeltStep old = smelts.get(i);
+                if (old.resultItem().equals(result) && old.inputItem().equals(input)) {
+                    smelts.set(i, new SmeltStep(result, input, fuel, old.qty() + qty));
+                    return;
+                }
+            }
+            smelts.add(new SmeltStep(result, input, fuel, qty));
+        }
+
+        private List<ItemStack> resolveStacks(SlotDisplay display) {
+            try {
+                return display.resolveForStacks(SlotDisplayContext.fromLevel(level));
+            } catch (Throwable ignored) {
+                return List.of();
+            }
         }
 
         private boolean produces(RecipeDisplayEntry entry, Item item) {
