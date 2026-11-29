@@ -37,7 +37,7 @@ public class KeepScreen extends Screen {
         page = Math.max(0, Math.min(page, pages - 1));
 
         this.addRenderableWidget(new StringWidget(cx - 210, 24, 300, 14,
-                Component.literal("§e回箱保留  §7每个物品最少留几个在身上"), this.font));
+                Component.literal("§7回箱保留  §8每个物品最少留几个在身上"), this.font));
 
         Button prev = Button.builder(Component.literal("◀"), b -> {
             page = Math.max(0, page - 1);
@@ -72,11 +72,10 @@ public class KeepScreen extends Screen {
             count.setResponder(text -> {
                 config().keepAmounts.put(key, Math.max(1, Math.min(64, parseInt(text, 1))));
                 config().keepAmountsConfigured = true;
-                config().save();
             });
             this.addRenderableWidget(count);
 
-            this.addRenderableWidget(Button.builder(Component.literal("§c✖"), b -> {
+            this.addRenderableWidget(Button.builder(Component.literal("§8✖"), b -> {
                 config().keepAmounts.remove(key);
                 config().keepAmountsConfigured = true;
                 config().save();
@@ -111,6 +110,8 @@ public class KeepScreen extends Screen {
         }).bounds(cx + 8, addY, 50, 16).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("残骸留 1 个"), b -> {
+            newId.setValue("ancient_debris");
+            newCount.setValue("1");
             config().keepAmounts.put("minecraft:ancient_debris", 1);
             config().keepAmountsConfigured = true;
             config().save();
@@ -141,6 +142,7 @@ public class KeepScreen extends Screen {
 
     @Override
     public void onClose() {
+        config().save();
         Minecraft.getInstance().gui.setScreen(parent);
     }
 }

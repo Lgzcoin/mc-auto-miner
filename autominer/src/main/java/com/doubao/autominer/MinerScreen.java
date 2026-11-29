@@ -44,7 +44,7 @@ public class MinerScreen extends Screen {
         int tabX = cx - totalW / 2;
         for (int i = 0; i < PAGES; i++) {
             final int target = i;
-            String label = (page == i ? "§a▶ " : "§7") + TABS[i];
+            String label = (page == i ? "§f▶ " : "§8") + TABS[i];
             this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
                 page = target;
                 refreshLater();
@@ -53,7 +53,7 @@ public class MinerScreen extends Screen {
 
         BaritoneHook.Status st = BaritoneHook.status();
         String baritone = st == BaritoneHook.Status.OK
-                ? "§a男中音：已就绪"
+                ? "§7男中音：§f已就绪"
                 : "§c男中音：" + st.label + "（/am diag）";
         this.addRenderableWidget(new StringWidget(cx - 220, 30, 440, 10,
                 Component.literal(baritone), this.font));
@@ -80,9 +80,9 @@ public class MinerScreen extends Screen {
                 }
             }
         }
-        String status = "§e挖矿种类 §f" + enabled + "§7/" + types.size()
-                + "   §7状态：§f" + controller().state().label()
-                + "   §7空位：§f" + free + "/36";
+        String status = "§7挖矿 §f" + enabled + "§8/" + types.size()
+                + "   §7状态 §f" + controller().state().label()
+                + "   §7空位 §f" + free + "§8/36";
         this.addRenderableWidget(new StringWidget(cx - 220, 42, 440, 14,
                 Component.literal(status), this.font));
 
@@ -97,7 +97,7 @@ public class MinerScreen extends Screen {
             int x = startX + col * gapX;
             int y = 60 + row * 20;
             boolean on = OreCatalog.isEnabled(config(), type);
-            Component label = Component.literal((on ? "§a✔ §f" : "§7✘ §7") + type.label());
+            Component label = Component.literal((on ? "§f✔ " : "§8✘ ") + (on ? "§f" : "§8") + type.label());
             this.addRenderableWidget(Button.builder(label, b -> {
                 OreCatalog.setEnabled(config(), type, !OreCatalog.isEnabled(config(), type));
                 AutoMiner.controller().refreshMiningTargets();
@@ -133,7 +133,7 @@ public class MinerScreen extends Screen {
 
         int bottomY = bulkY + 24;
         this.addRenderableWidget(Button.builder(
-                Component.literal(config().enabled ? "§c停止自动采矿" : "§a开始自动采矿"),
+                Component.literal(config().enabled ? "停止" : "开始"),
                 b -> {
                     if (config().enabled) {
                         controller().stop(false);
@@ -144,7 +144,7 @@ public class MinerScreen extends Screen {
                 }).bounds(cx - 155, bottomY, 150, 20).build());
 
         this.addRenderableWidget(Button.builder(
-                Component.literal("进服自动：" + (config().autoStartOnJoin ? "§a开" : "§7关")),
+                Component.literal("进服自动：" + (config().autoStartOnJoin ? "开" : "关")),
                 b -> {
                     config().autoStartOnJoin = !config().autoStartOnJoin;
                     config().save();
@@ -160,33 +160,27 @@ public class MinerScreen extends Screen {
         MinerConfig.Hook post = config.hookOrCreate(HookEvent.POST_DEPOSIT);
 
         this.addRenderableWidget(new StringWidget(cx - 220, 42, 440, 14,
-                Component.literal("§e回箱流程  §7攒够/定时 → 回家 → 等 → 存箱 → 回原位"), this.font));
+                Component.literal("§7回箱  §8攒够 · 定时 · 回家 · 存箱 · 回原位"), this.font));
 
-        // 1. 攒够物品
-        this.addRenderableWidget(new StringWidget(cx - 215, 58, 150, 10,
-                Component.literal("§7攒够物品 id（留空=关）"), this.font));
-        EditBox itemBox = new EditBox(this.font, cx - 215, 70, 145, 16, Component.literal("ancient_debris"));
+        // 1. 上面是预设，下面两个输入框会直接跟着填。
+        this.addRenderableWidget(new StringWidget(cx - 215, 60, 40, 10,
+                Component.literal("§8预设"), this.font));
+
+        EditBox itemBox = new EditBox(this.font, cx - 215, 94, 145, 16, Component.literal("ancient_debris"));
         itemBox.setMaxLength(64);
         itemBox.setValue(config.depositTriggerItem == null ? "" : config.depositTriggerItem);
         itemBox.setResponder(text -> {
             String raw = text.trim().toLowerCase();
             config.depositTriggerItem = raw.isEmpty() ? "" : (raw.contains(":") ? raw : "minecraft:" + raw);
-            config.save();
         });
-        this.addRenderableWidget(itemBox);
 
-        this.addRenderableWidget(new StringWidget(cx - 62, 58, 44, 10,
-                Component.literal("§7数量"), this.font));
-        EditBox countBox = new EditBox(this.font, cx - 62, 70, 44, 16, Component.literal("2"));
+        EditBox countBox = new EditBox(this.font, cx - 62, 94, 44, 16, Component.literal("2"));
         countBox.setMaxLength(4);
         countBox.setValue(String.valueOf(config.depositTriggerCount));
-        countBox.setResponder(text -> {
-            config.depositTriggerCount = Math.max(1, Math.min(3456, parseInt(text, config.depositTriggerCount)));
-            config.save();
-        });
-        this.addRenderableWidget(countBox);
+        countBox.setResponder(text ->
+                config.depositTriggerCount = Math.max(1, Math.min(3456, parseInt(text, config.depositTriggerCount))));
 
-        this.addRenderableWidget(Button.builder(Component.literal("§a残骸 2 个"), b -> {
+        Button preset = Button.builder(Component.literal("残骸 2 个"), b -> {
             config.depositTriggerItem = "minecraft:ancient_debris";
             config.depositTriggerCount = 2;
             if (!config.mineBlocks.contains("minecraft:ancient_debris")) {
@@ -195,25 +189,40 @@ public class MinerScreen extends Screen {
             if (!config.depositItems.contains("minecraft:ancient_debris")) {
                 config.depositItems.add("minecraft:ancient_debris");
             }
+            itemBox.setValue("ancient_debris");
+            countBox.setValue("2");
             config.save();
-            refreshLater();
-        }).bounds(cx - 10, 69, 100, 18).build());
+        }).bounds(cx - 170, 56, 90, 18).build();
+        this.addRenderableWidget(preset);
+
+        this.addRenderableWidget(Button.builder(Component.literal("清空"), b -> {
+            config.depositTriggerItem = "";
+            config.depositTriggerCount = 1;
+            itemBox.setValue("");
+            countBox.setValue("1");
+            config.save();
+        }).bounds(cx - 72, 56, 50, 18).build());
+
+        this.addRenderableWidget(new StringWidget(cx - 215, 82, 150, 10,
+                Component.literal("§8物品 id（留空 = 关）"), this.font));
+        this.addRenderableWidget(new StringWidget(cx - 62, 82, 40, 10,
+                Component.literal("§8数量"), this.font));
+        this.addRenderableWidget(itemBox);
+        this.addRenderableWidget(countBox);
 
         // 2. 定时 + 等待
-        this.addRenderableWidget(new StringWidget(cx - 215, 92, 80, 10,
-                Component.literal("§7定时回箱（秒）"), this.font));
-        EditBox intervalBox = new EditBox(this.font, cx - 215, 104, 70, 16, Component.literal("900"));
+        this.addRenderableWidget(new StringWidget(cx - 215, 118, 80, 10,
+                Component.literal("§8定时回箱（秒）"), this.font));
+        EditBox intervalBox = new EditBox(this.font, cx - 215, 130, 70, 16, Component.literal("900"));
         intervalBox.setMaxLength(6);
         intervalBox.setValue(String.valueOf(config.intervalSeconds));
-        intervalBox.setResponder(text -> {
-            config.intervalSeconds = Math.max(0, Math.min(86400, parseInt(text, config.intervalSeconds)));
-            config.save();
-        });
+        intervalBox.setResponder(text ->
+                config.intervalSeconds = Math.max(0, Math.min(86400, parseInt(text, config.intervalSeconds))));
         this.addRenderableWidget(intervalBox);
 
-        this.addRenderableWidget(new StringWidget(cx - 135, 92, 60, 10,
-                Component.literal("§7回家等（秒）"), this.font));
-        EditBox waitBox = new EditBox(this.font, cx - 135, 104, 45, 16, Component.literal("3"));
+        this.addRenderableWidget(new StringWidget(cx - 135, 118, 60, 10,
+                Component.literal("§8回家等（秒）"), this.font));
+        EditBox waitBox = new EditBox(this.font, cx - 135, 130, 45, 16, Component.literal("3"));
         waitBox.setMaxLength(2);
         waitBox.setValue(String.valueOf(waitSeconds(threshold)));
         waitBox.setResponder(text -> {
@@ -224,21 +233,21 @@ public class MinerScreen extends Screen {
         this.addRenderableWidget(waitBox);
 
         // 3. 回家指令
-        this.addRenderableWidget(new StringWidget(cx - 75, 92, 230, 10,
-                Component.literal("§7回家指令（例：home，不用写 /）"), this.font));
-        EditBox homeBox = new EditBox(this.font, cx - 75, 104, 235, 16, Component.literal("home"));
+        this.addRenderableWidget(new StringWidget(cx - 75, 118, 230, 10,
+                Component.literal("§8回家指令（例：home）"), this.font));
+        EditBox homeBox = new EditBox(this.font, cx - 75, 130, 235, 16, Component.literal("home"));
         homeBox.setMaxLength(240);
         homeBox.setValue(firstCommand(threshold));
         homeBox.setResponder(text -> setHookCommand(threshold, text, waitSeconds(threshold)));
         this.addRenderableWidget(homeBox);
 
         // 4. 回家箱
-        this.addRenderableWidget(new StringWidget(cx - 215, 126, 250, 10,
-                Component.literal("§7回家箱（自动找 / 已记录箱子）"), this.font));
+        this.addRenderableWidget(new StringWidget(cx - 215, 152, 250, 10,
+                Component.literal("§8回家箱"), this.font));
         this.addRenderableWidget(Button.builder(Component.literal(homeChestLabel(config)), b -> {
             cycleHomeChest(1);
-        }).bounds(cx - 215, 138, 255, 18).build());
-        this.addRenderableWidget(Button.builder(Component.literal("用准星箱子"), b -> {
+        }).bounds(cx - 215, 164, 255, 18).build());
+        this.addRenderableWidget(Button.builder(Component.literal("准星箱子"), b -> {
             MinerConfig.ChestEntry entry = ChestPicker.addOrGetLastTarget(true);
             if (entry != null) {
                 config.homeChestName = entry.name;
@@ -246,22 +255,22 @@ public class MinerScreen extends Screen {
                 config.save();
                 refreshLater();
             }
-        }).bounds(cx + 45, 138, 85, 18).build());
+        }).bounds(cx + 45, 164, 85, 18).build());
         this.addRenderableWidget(Button.builder(Component.literal("回箱保留"), b -> {
             Minecraft mc = Minecraft.getInstance();
             mc.gui.setScreen(new KeepScreen(this));
-        }).bounds(cx + 135, 138, 80, 18).build());
+        }).bounds(cx + 135, 164, 80, 18).build());
 
         // 5. 回原位
-        this.addRenderableWidget(new StringWidget(cx - 215, 162, 300, 10,
-                Component.literal("§7回原位指令（支持 {x} {y} {z}）"), this.font));
-        EditBox backBox = new EditBox(this.font, cx - 215, 174, 300, 16, Component.literal("back"));
+        this.addRenderableWidget(new StringWidget(cx - 215, 188, 300, 10,
+                Component.literal("§8回原位指令（支持 {x} {y} {z}）"), this.font));
+        EditBox backBox = new EditBox(this.font, cx - 215, 200, 300, 16, Component.literal("back"));
         backBox.setMaxLength(240);
         backBox.setValue(firstCommand(post));
         backBox.setResponder(text -> setHookCommand(post, text, waitSeconds(post)));
         this.addRenderableWidget(backBox);
 
-        this.addRenderableWidget(new StringWidget(cx + 95, 162, 120, 10,
+        this.addRenderableWidget(new StringWidget(cx + 95, 188, 120, 10,
                 Component.literal("§8当前：" + controller().depositTriggerLabel()), this.font));
     }
 
@@ -290,13 +299,13 @@ public class MinerScreen extends Screen {
 
     private static String homeChestLabel(MinerConfig config) {
         if (config.homeChestName == null || config.homeChestName.isBlank()) {
-            return "§a自动找附近箱子";
+            return "§f自动找附近箱子";
         }
         MinerConfig.ChestEntry entry = config.chestByName(config.homeChestName);
         if (entry == null) {
             return "§c箱子已删除：" + config.homeChestName;
         }
-        return "§b" + entry.name + " §7(" + entry.x + ", " + entry.y + ", " + entry.z + ")";
+        return "§f" + entry.name + " §8(" + entry.x + ", " + entry.y + ", " + entry.z + ")";
     }
 
     private static String firstCommand(MinerConfig.Hook hook) {
@@ -329,7 +338,6 @@ public class MinerScreen extends Screen {
             }
         }
         hook.settleTicks = Math.max(0, Math.min(600, seconds * 20));
-        config().save();
     }
 
     // ------------------------------------------------------------ 2 箱子
@@ -342,7 +350,7 @@ public class MinerScreen extends Screen {
         chestPage = Math.min(chestPage, pages - 1);
 
         this.addRenderableWidget(new StringWidget(cx - 220, 44, 440, 16,
-                Component.literal("§e存矿箱子  §7（准星对准箱子按 §fC §7添加）"), this.font));
+                Component.literal("§7存矿箱子  §8准星对准箱子按 C 添加"), this.font));
 
         int listW = Math.min(360, this.width - 40);
         int listX = cx - listW / 2;
@@ -358,7 +366,7 @@ public class MinerScreen extends Screen {
             MinerConfig.ChestEntry entry = config.chests.get(start + i);
             int y = 68 + i * 24;
             this.addRenderableWidget(Button.builder(
-                    Component.literal("§c✖ §f" + entry.name + " §7(" + entry.x + ", " + entry.y + ", " + entry.z + ")"),
+                    Component.literal("§8✖ §f" + entry.name + " §8(" + entry.x + ", " + entry.y + ", " + entry.z + ")"),
                     b -> {
                         config.chests.remove(entry);
                         config.save();
@@ -396,10 +404,10 @@ public class MinerScreen extends Screen {
         MinerConfig config = config();
 
         this.addRenderableWidget(new StringWidget(cx - 220, 42, 440, 14,
-                Component.literal("§e高级设置  §7一般不用改；事件脚本仍在这里"), this.font));
+                Component.literal("§7高级  §8一般不用改"), this.font));
 
         this.addRenderableWidget(Button.builder(
-                Component.literal("全部入库：" + (config.depositAll ? "§a开" : "§7关")),
+                Component.literal("全部入库：" + (config.depositAll ? "开" : "关")),
                 b -> {
                     config.depositAll = !config.depositAll;
                     config.save();
@@ -407,7 +415,7 @@ public class MinerScreen extends Screen {
                 }).bounds(cx - 215, 60, 140, 18).build());
 
         this.addRenderableWidget(Button.builder(
-                Component.literal("自动回收：" + (config.recycle.enabled ? "§a开" : "§7关")),
+                Component.literal("自动回收：" + (config.recycle.enabled ? "开" : "关")),
                 b -> {
                     config.recycle.enabled = !config.recycle.enabled;
                     config.save();
@@ -421,7 +429,6 @@ public class MinerScreen extends Screen {
         pickBox.setValue(String.valueOf(config.recycle.pickDurabilityPercent));
         pickBox.setResponder(text -> {
             config.recycle.pickDurabilityPercent = Math.max(0, Math.min(100, parseInt(text, 15)));
-            config.save();
         });
         this.addRenderableWidget(pickBox);
 
@@ -432,7 +439,6 @@ public class MinerScreen extends Screen {
         freeBox.setValue(String.valueOf(config.recycle.minFreeSlots));
         freeBox.setResponder(text -> {
             config.recycle.minFreeSlots = Math.max(0, Math.min(20, parseInt(text, 1)));
-            config.save();
         });
         this.addRenderableWidget(freeBox);
 
@@ -440,7 +446,7 @@ public class MinerScreen extends Screen {
                 Component.literal("§8设了攒够物品后，空位不抢先触发"), this.font));
 
         this.addRenderableWidget(new StringWidget(cx - 220, 106, 440, 12,
-                Component.literal("§e事件脚本  §7每个事件独立开关；点“编辑”配指令/脚本"), this.font));
+                Component.literal("§7事件脚本  §8每个事件独立开关"), this.font));
 
         int colW = 208;
         int leftX = cx - 215;
@@ -452,17 +458,17 @@ public class MinerScreen extends Screen {
             MinerConfig.Hook hook = config.hookOrCreate(event);
             int x = i < 5 ? leftX : rightX;
             int y = rowY + (i % 5) * 22;
-            String mark = hook.enabled ? "§a" : "§7";
-            String what = "macro".equals(hook.action) ? "§b宏"
-                    : "both".equals(hook.action) ? "§d宏+指令" : "§f指令";
+            String mark = hook.enabled ? "§f" : "§8";
+            String what = "macro".equals(hook.action) ? "宏"
+                    : "both".equals(hook.action) ? "宏+指令" : "指令";
             String count = hook.commands == null || hook.commands.isEmpty()
                     ? "" : (" §8" + hook.commands.size() + "条");
-            String macro = hook.macro == null || hook.macro.isBlank() ? "" : " §b" + hook.macro;
+            String macro = hook.macro == null || hook.macro.isBlank() ? "" : " §8" + hook.macro;
             this.addRenderableWidget(new StringWidget(x, y + 3, 120, 11,
                     Component.literal(mark + event.label + " §7" + what + count + macro), this.font));
 
             this.addRenderableWidget(Button.builder(
-                    Component.literal(hook.enabled ? "§a开" : "§7关"),
+                    Component.literal(hook.enabled ? "开" : "关"),
                     b -> {
                         hook.enabled = !hook.enabled;
                         config.save();
@@ -497,6 +503,7 @@ public class MinerScreen extends Screen {
 
     @Override
     public void onClose() {
+        config().save();
         super.onClose();
     }
 }
