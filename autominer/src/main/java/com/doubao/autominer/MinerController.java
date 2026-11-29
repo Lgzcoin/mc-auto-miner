@@ -804,14 +804,19 @@ public final class MinerController {
                 && countItem(player, config.depositTriggerItem) >= config.depositTriggerCount) {
             return "攒够";
         }
+        boolean itemTrigger = config.depositTriggerItem != null
+                && !config.depositTriggerItem.isEmpty()
+                && config.depositTriggerCount > 0;
         if (config.recycle != null && config.recycle.enabled
                 && (!config.chests.isEmpty() || config.autoFindChest || (config.homeChestName != null && !config.homeChestName.isBlank()))) {
             int pct = pickPercent(player);
             if (config.recycle.pickDurabilityPercent > 0 && pct >= 0 && pct <= config.recycle.pickDurabilityPercent) {
                 return "镐子耐久 " + pct + "%";
             }
+            // 已经指定“攒够某个物品”时，默认不再让背包空位抢先触发；
+            // 否则用户设了“残骸 2 个回箱”，背包一满就会提前回家，看起来像设置没生效。
             int free = freeSlots(player);
-            if (config.recycle.minFreeSlots > 0 && free >= 0 && free <= config.recycle.minFreeSlots) {
+            if (!itemTrigger && config.recycle.minFreeSlots > 0 && free >= 0 && free <= config.recycle.minFreeSlots) {
                 return "背包只剩 " + free + " 格";
             }
         }
