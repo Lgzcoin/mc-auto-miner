@@ -279,6 +279,16 @@ public class MinerScreen extends Screen {
 
         this.addRenderableWidget(new StringWidget(cx + 95, 188, 120, 10,
                 Component.literal("§8当前：" + controller().depositTriggerLabel()), this.font));
+
+        this.addRenderableWidget(Button.builder(
+                Component.literal("满包存杂方块：" + (config.depositJunkWhenFull ? "开" : "关")),
+                b -> {
+                    config.depositJunkWhenFull = !config.depositJunkWhenFull;
+                    config.save();
+                    refreshLater();
+                }).bounds(cx - 215, 222, 200, 18).build());
+        this.addRenderableWidget(new StringWidget(cx - 10, 226, 230, 10,
+                Component.literal("§8背包快满时，圆石泥土沙砾一起存"), this.font));
     }
 
     /** 回家箱按钮：自动找 → 箱子1 → 箱子2 → … → 自动找。 */

@@ -145,6 +145,28 @@ public class MinerConfig {
     /** true：除工具装备与 keepItems 外，所有东西都存进箱子。 */
     public boolean depositAll = false;
 
+    /**
+     * true：因为背包快满而回箱时，顺手把挖矿带出来的杂方块（圆石、泥土、沙砾、安山岩…）
+     * 一起存掉，避免“包里全是没列进存矿清单的方块，越挖越满”。
+     */
+    public boolean depositJunkWhenFull = true;
+
+    /** 背包里这些方块优先当杂料处理（配合 depositJunkWhenFull）。 */
+    public static final List<String> JUNK_BLOCKS = List.of(
+            "minecraft:cobblestone", "minecraft:stone", "minecraft:cobbled_deepslate", "minecraft:deepslate",
+            "minecraft:tuff", "minecraft:granite", "minecraft:diorite", "minecraft:andesite",
+            "minecraft:dirt", "minecraft:coarse_dirt", "minecraft:grass_block", "minecraft:rooted_dirt",
+            "minecraft:podzol", "minecraft:mycelium", "minecraft:mud", "minecraft:clay",
+            "minecraft:gravel", "minecraft:sand", "minecraft:red_sand", "minecraft:sandstone",
+            "minecraft:netherrack", "minecraft:basalt", "minecraft:blackstone", "minecraft:calcite",
+            "minecraft:dripstone_block", "minecraft:pointed_dripstone",
+            "minecraft:oak_leaves", "minecraft:birch_leaves", "minecraft:spruce_leaves",
+            "minecraft:jungle_leaves", "minecraft:acacia_leaves", "minecraft:dark_oak_leaves",
+            "minecraft:cherry_leaves", "minecraft:azalea_leaves", "minecraft:flowering_azalea_leaves",
+            "minecraft:oak_log", "minecraft:birch_log", "minecraft:spruce_log", "minecraft:jungle_log",
+            "minecraft:acacia_log", "minecraft:dark_oak_log", "minecraft:cherry_log"
+    );
+
     /** 自动回收：镐子快坏了 / 背包快满时回箱，顺手从箱子里拿备用镐。 */
     public Recycle recycle = new Recycle();
 

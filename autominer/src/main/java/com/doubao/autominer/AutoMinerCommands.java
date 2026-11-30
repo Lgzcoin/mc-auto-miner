@@ -485,6 +485,25 @@ public final class AutoMinerCommands {
                                             reply(ctx, v == 0 ? "已关闭按空位回箱。" : "背包只剩 " + v + " 格就回箱。");
                                             return 1;
                                         }))))
+                .then(ClientCommands.literal("junk")
+                        .executes(ctx -> {
+                            MinerConfig config = AutoMiner.config();
+                            reply(ctx, "背包快满时顺手存杂方块：" + (config.depositJunkWhenFull ? "开" : "关")
+                                    + "（/am junk on|off）");
+                            return 1;
+                        })
+                        .then(ClientCommands.literal("on").executes(ctx -> {
+                            AutoMiner.config().depositJunkWhenFull = true;
+                            AutoMiner.config().save();
+                            reply(ctx, "已开启：背包快满回箱时，圆石、泥土、沙砾这些杂方块也一起存。");
+                            return 1;
+                        }))
+                        .then(ClientCommands.literal("off").executes(ctx -> {
+                            AutoMiner.config().depositJunkWhenFull = false;
+                            AutoMiner.config().save();
+                            reply(ctx, "已关闭：只存存矿清单里的物品。");
+                            return 1;
+                        })))
                 .then(ClientCommands.literal("depositall")
                         .executes(ctx -> {
                             MinerConfig config = AutoMiner.config();
@@ -667,6 +686,7 @@ public final class AutoMinerCommands {
         builder.append("\n回箱条件：").append(controller.depositTriggerLabel());
         builder.append("\n定时回箱：").append(config.intervalSeconds == 0 ? "关闭" : config.intervalSeconds + " 秒");
         builder.append("\n全部入库：").append(config.depositAll ? "开" : "关");
+        builder.append("\n满包存杂方块：").append(config.depositJunkWhenFull ? "开" : "关");
         builder.append("\n事件脚本：");
         for (HookEvent event : HookEvent.values()) {
             MinerConfig.Hook hook = config.hookOrCreate(event);

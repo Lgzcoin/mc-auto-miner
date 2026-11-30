@@ -64,6 +64,9 @@ public final class MinerController {
     private int walkRetries = 0;
     private int emptyPasses = 0;
     private boolean keepWarned = false;
+    /** 这一趟回箱是不是因为背包快满；是的话顺手把杂方块一起存掉。 */
+    private boolean junkPass = false;
+    private boolean junkWarned = false;
     private int mineIdleTicks = 0;
     private int mineRestarts = 0;
     private BlockPos targetChest = null;
@@ -834,6 +837,8 @@ public final class MinerController {
         ticksSinceDeposit = 0;
         walkRetries = 0;
         postDepositDone = false;
+        junkPass = config.depositJunkWhenFull && pendingDepositReason.startsWith("背包只剩");
+        junkWarned = false;
         state = State.WALKING;
         stateTicks = 0;
         BaritoneHook.cancelAll();
@@ -1016,8 +1021,24 @@ public final class MinerController {
 
         emptyPasses++;
         if (emptyPasses >= 2) {
+            if (!hasAnyDepositTarget(player) && !junkWarned) {
+                junkWarned = true;
+                message("背包里没有能存进去的东西（挖出来的方块可能不在存矿清单里）。"
+                        + "想让杂方块也存，用 /am junk on，或 /am depositall 开全部入库。");
+            }
             closeAndResume(player);
         }
+    }
+
+    /** 背包里有没有至少一件“该存”的东西。 */
+    private boolean hasAnyDepositTarget(LocalPlayer player) {
+        for (int slot = 0; slot < 36; slot++) {
+            ItemStack stack = player.getInventory().getItem(slot);
+            if (!stack.isEmpty() && shouldDeposit(player, stack)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 把一件符合条件的物品快速移进箱子。 */
@@ -1066,6 +1087,13 @@ public final class MinerController {
         }
         if (config.depositItems.contains(id)) {
             return true;
+        }
+        // 因为背包快满回箱：挖出来的杂方块也一起存，否则包会被圆石泥土塞死。
+        if (junkPass && config.depositJunkWhenFull) {
+            if (config.keepItems.contains(id)) {
+                return false;
+            }
+            return stack.getMaxStackSize() > 1;
         }
         if (!config.depositAll) {
             return false;
