@@ -13,6 +13,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -536,6 +537,24 @@ public final class AutoMinerCommands {
                                     reply(ctx, "已清空箱子列表。");
                                     return 1;
                                 })))
+                .then(ClientCommands.literal("route")
+                        .then(ClientCommands.literal("set")
+                                .then(ClientCommands.argument("item", StringArgumentType.word())
+                                        .then(ClientCommands.argument("chest", StringArgumentType.greedyString())
+                                                .executes(AutoMinerCommands::setRoute))))
+                        .then(ClientCommands.literal("del")
+                                .then(ClientCommands.argument("item", StringArgumentType.word())
+                                        .executes(AutoMinerCommands::delRoute)))
+                        .then(ClientCommands.literal("list")
+                                .executes(AutoMinerCommands::listRoutes))
+                        .then(ClientCommands.literal("clear")
+                                .executes(ctx -> {
+                                    MinerConfig config = AutoMiner.config();
+                                    config.itemChests.clear();
+                                    config.save();
+                                    reply(ctx, "已清空分类存放，所有物品回到默认箱。");
+                                    return 1;
+                                })))
                 .then(ClientCommands.literal("ores")
                         .then(ClientCommands.literal("add")
                                 .then(ClientCommands.argument("block", StringArgumentType.word())
@@ -687,6 +706,9 @@ public final class AutoMinerCommands {
         builder.append("\n定时回箱：").append(config.intervalSeconds == 0 ? "关闭" : config.intervalSeconds + " 秒");
         builder.append("\n全部入库：").append(config.depositAll ? "开" : "关");
         builder.append("\n满包存杂方块：").append(config.depositJunkWhenFull ? "开" : "关");
+        if (config.itemChests != null && !config.itemChests.isEmpty()) {
+            builder.append("\n分类存放：").append(config.itemChests.size()).append(" 种物品（/am route list 看）");
+        }
         builder.append("\n事件脚本：");
         for (HookEvent event : HookEvent.values()) {
             MinerConfig.Hook hook = config.hookOrCreate(event);
@@ -761,8 +783,93 @@ public final class AutoMinerCommands {
         return 1;
     }
 
-    private static int editList(CommandContext<FabricClientCommandSource> ctx, boolean add, String kind) {
-        String raw = StringArgumentType.getString(ctx, kind);
+    /** /am route set <物品> <箱子名>：把某种物品固定存到某个箱子。 */
+    private static int setRoute(CommandContext<FabricClientCommandSource> ctx) {
+        String rawItem = StringArgumentType.getString(ctx, "item").trim();
+        String chestName = StringArgumentType.getString(ctx, "chest").trim();
+        MinerConfig config = AutoMiner.config();
+        MinerConfig.ChestEntry chest = config.chestByName(chestName);
+        if (chest == null) {
+            reply(ctx, "没有叫“" + chestName + "”的箱子。先用 /am chest add <名字> 对着箱子添加。");
+            return 0;
+        }
+        String id = resolveItemId(rawItem);
+        if (id == null) {
+            reply(ctx, "认不出物品“" + rawItem + "”。用英文 ID 更稳，比如 iron_ore、raw_iron、diamond。");
+            return 0;
+        }
+        if (config.itemChests == null) {
+            config.itemChests = new java.util.LinkedHashMap<>();
+        }
+        config.itemChests.put(id, chest.name);
+        config.save();
+        reply(ctx, "已把 " + prettyItem(id) + " 分到「" + chest.name + "」。");
+        return 1;
+    }
+
+    private static int delRoute(CommandContext<FabricClientCommandSource> ctx) {
+        String rawItem = StringArgumentType.getString(ctx, "item").trim();
+        MinerConfig config = AutoMiner.config();
+        String id = resolveItemId(rawItem);
+        if (id == null || config.itemChests == null || config.itemChests.remove(id) == null) {
+            reply(ctx, "“" + rawItem + "”没有设过分类。");
+            return 0;
+        }
+        config.save();
+        reply(ctx, "已取消 " + prettyItem(id) + " 的分类，改回默认箱。");
+        return 1;
+    }
+
+    private static int listRoutes(CommandContext<FabricClientCommandSource> ctx) {
+        MinerConfig config = AutoMiner.config();
+        if (config.itemChests == null || config.itemChests.isEmpty()) {
+            reply(ctx, "还没有分类。用法：/am route set iron_ore 铁矿箱（箱子名先用 /am chest list 看）。");
+            return 1;
+        }
+        StringBuilder builder = new StringBuilder("分类存放：");
+        java.util.Map<String, java.util.List<String>> byChest = new java.util.LinkedHashMap<>();
+        for (java.util.Map.Entry<String, String> e : config.itemChests.entrySet()) {
+            byChest.computeIfAbsent(e.getValue(), k -> new java.util.ArrayList<>()).add(e.getKey());
+        }
+        for (java.util.Map.Entry<String, java.util.List<String>> e : byChest.entrySet()) {
+            java.util.List<String> names = new java.util.ArrayList<>();
+            for (String id : e.getValue()) {
+                names.add(prettyItem(id));
+            }
+            builder.append("\n- 「").append(e.getKey()).append("」 ← ").append(String.join("、", names));
+        }
+        reply(ctx, builder.toString());
+        return 1;
+    }
+
+    /** 英文 ID 或中文名都能认出物品。 */
+    private static String resolveItemId(String raw) {
+        String id = normalize(raw);
+        for (Item item : BuiltInRegistries.ITEM) {
+            if (BuiltInRegistries.ITEM.getKey(item).toString().equals(id)) {
+                return id;
+            }
+        }
+        String want = raw.trim();
+        for (Item item : BuiltInRegistries.ITEM) {
+            if (item.getDefaultInstance().getHoverName().getString().equals(want)) {
+                return BuiltInRegistries.ITEM.getKey(item).toString();
+            }
+        }
+        return null;
+    }
+
+    private static String prettyItem(String id) {
+        for (Item item : BuiltInRegistries.ITEM) {
+            if (BuiltInRegistries.ITEM.getKey(item).toString().equals(id)) {
+                return item.getDefaultInstance().getHoverName().getString();
+            }
+        }
+        return id;
+    }
+
+
+    private static int editList(CommandContext<FabricClientCommandSource> ctx, boolean add, String kind) {        String raw = StringArgumentType.getString(ctx, kind);
         String id = normalize(raw);
         MinerConfig config = AutoMiner.config();
         var list = kind.equals("block") ? config.mineBlocks : config.depositItems;

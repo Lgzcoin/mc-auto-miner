@@ -5,7 +5,9 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
 
 /**
  * 图形界面：M 键打开。
@@ -15,11 +17,13 @@ import net.minecraft.network.chat.Component;
 public class MinerScreen extends Screen {
     private static final int ORE_COLUMNS = 2;
     private static final int CHEST_PER_PAGE = 8;
-    private static final int PAGES = 4;
-    private static final String[] TABS = {"挖矿", "回箱", "箱子", "高级"};
+    private static final int PAGES = 5;
+    private static final String[] TABS = {"挖矿", "回箱", "箱子", "分类", "高级"};
 
     private int page = 0;
     private int chestPage = 0;
+    /** 分类页当前选中的箱子，放在静态里，切页回来不丢。 */
+    private static int routeChestSel = 0;
 
     public MinerScreen() {
         super(Component.literal("自动采矿助手"));
@@ -38,7 +42,7 @@ public class MinerScreen extends Screen {
         int cx = this.width / 2;
 
         // 顶部固定页签：一眼能看到现在在哪一页
-        int tabW = 86;
+        int tabW = 76;
         int gap = 6;
         int totalW = PAGES * tabW + (PAGES - 1) * gap;
         int tabX = cx - totalW / 2;
@@ -62,6 +66,7 @@ public class MinerScreen extends Screen {
             case 0 -> initOres(cx);
             case 1 -> initReturnHome(cx);
             case 2 -> initChests(cx);
+            case 3 -> initRouting(cx);
             default -> initAdvanced(cx);
         }
     }
@@ -415,7 +420,115 @@ public class MinerScreen extends Screen {
                 Component.literal("§8第 " + (chestPage + 1) + "/" + pages + " 页"), this.font));
     }
 
-    // ------------------------------------------------------------ 3 高级
+    // ------------------------------------------------------------ 3 分类
+
+    private void initRouting(int cx) {
+        MinerConfig config = config();
+        this.addRenderableWidget(new StringWidget(cx - 220, 42, 440, 14,
+                Component.literal("§7分类存放  §8点物品分到箱子，再点一次取消"), this.font));
+
+        if (config.chests.isEmpty()) {
+            this.addRenderableWidget(new StringWidget(cx - 220, 70, 440, 14,
+                    Component.literal("§c还没有箱子，先去「箱子」页对着箱子添加。"), this.font));
+            return;
+        }
+        if (routeChestSel < 0 || routeChestSel >= config.chests.size()) {
+            routeChestSel = 0;
+        }
+        MinerConfig.ChestEntry sel = config.chests.get(routeChestSel);
+        this.addRenderableWidget(Button.builder(
+                Component.literal("§7存到 → §f" + sel.name + " §8（点我换箱子）"),
+                b -> {
+                    routeChestSel = (routeChestSel + 1) % config().chests.size();
+                    refreshLater();
+                }).bounds(cx - 220, 58, 250, 20).build());
+
+        this.addRenderableWidget(new StringWidget(cx + 40, 63, 60, 10,
+                Component.literal("§8已分 §f" + config.itemsForChest(sel.name).size() + " §8种"), this.font));
+
+        this.addRenderableWidget(Button.builder(Component.literal("§8清空本箱"), b -> {
+            config.itemChests.values().removeIf(v -> v != null && v.trim().equalsIgnoreCase(sel.name));
+            config.save();
+            refreshLater();
+        }).bounds(cx + 105, 58, 65, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("§8全部清空"), b -> {
+            config.itemChests.clear();
+            config.save();
+            refreshLater();
+        }).bounds(cx + 175, 58, 65, 20).build());
+
+        var items = backpackItems();
+        if (items.isEmpty()) {
+            this.addRenderableWidget(new StringWidget(cx - 220, 92, 440, 14,
+                    Component.literal("§8背包里没有可分类的物品。"), this.font));
+            return;
+        }
+
+        int cols = 3;
+        int rows = 7;
+        int btnW = 140;
+        int gapX = 6;
+        int rowH = 20;
+        int startX = cx - (cols * btnW + (cols - 1) * gapX) / 2;
+        int shown = 0;
+        for (var e : items.entrySet()) {
+            if (shown >= cols * rows) {
+                break;
+            }
+            String id = e.getKey();
+            String name = e.getValue();
+            String owner = config.chestForItem(id);
+            boolean mine = owner != null && owner.equalsIgnoreCase(sel.name);
+            String label = (mine ? "§a✔ " : owner != null ? "§7" : "§8")
+                    + name + (owner != null && !mine ? " §8@" + owner : "");
+            int x = startX + (shown % cols) * (btnW + gapX);
+            int y = 88 + (shown / cols) * rowH;
+            this.addRenderableWidget(Button.builder(Component.literal(label), b -> {
+                MinerConfig cfg = config();
+                if (mine) {
+                    cfg.itemChests.remove(id);
+                } else {
+                    cfg.itemChests.put(id, sel.name);
+                    if (!cfg.depositItems.contains(id)) {
+                        cfg.depositItems.add(id);
+                    }
+                }
+                cfg.save();
+                refreshLater();
+            }).bounds(x, y, btnW, 18).build());
+            shown++;
+        }
+
+        if (items.size() > cols * rows) {
+            this.addRenderableWidget(new StringWidget(cx - 220, 88 + rows * rowH + 2, 440, 10,
+                    Component.literal("§8只列背包里前 " + (cols * rows) + " 种，其余的用 /am route set"), this.font));
+        }
+    }
+
+    /** 背包里出现过的物品：ID → 显示名，按背包顺序去重。 */
+    private java.util.LinkedHashMap<String, String> backpackItems() {
+        java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<>();
+        var player = Minecraft.getInstance().player;
+        if (player == null) {
+            return map;
+        }
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            map.putIfAbsent(id, stack.getHoverName().getString());
+        }
+        return map;
+    }
+
+    private static String keyOfItem(MinerConfig config, String chestName, String itemId) {
+        String owner = config.chestForItem(itemId);
+        return owner != null && owner.equalsIgnoreCase(chestName) ? itemId : null;
+    }
+
+    // ------------------------------------------------------------ 4 高级
 
     private void initAdvanced(int cx) {
         MinerConfig config = config();

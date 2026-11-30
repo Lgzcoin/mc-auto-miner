@@ -241,6 +241,33 @@ public class MinerConfig {
     /** 老配置第一次加载时补上默认“留 1 个远古残骸”；用户清空后不再自动加回。 */
     public boolean keepAmountsConfigured = false;
 
+    /** 分类存放：物品 ID → 箱子名字。没在这里的物品走默认箱。 */
+    public Map<String, String> itemChests = new LinkedHashMap<>();
+
+    /** 这个物品该送哪个箱子；没配置返回 null。 */
+    public String chestForItem(String itemId) {
+        if (itemId == null || itemChests == null) {
+            return null;
+        }
+        String hit = itemChests.get(itemId.trim().toLowerCase());
+        return hit == null || hit.isBlank() ? null : hit;
+    }
+
+    /** 这个箱子负责哪些物品。 */
+    public List<String> itemsForChest(String chestName) {
+        List<String> out = new ArrayList<>();
+        if (chestName == null || itemChests == null) {
+            return out;
+        }
+        String want = chestName.trim();
+        for (Map.Entry<String, String> e : itemChests.entrySet()) {
+            if (e.getValue() != null && e.getValue().trim().equalsIgnoreCase(want)) {
+                out.add(e.getKey());
+            }
+        }
+        return out;
+    }
+
     public static class GuiLogin {
         /** 打开这个开关才会自动点菜单。 */
         public boolean enabled = false;
@@ -331,6 +358,19 @@ public class MinerConfig {
         if (depositItems == null) depositItems = new ArrayList<>(DEFAULT_DROPS);
         if (keepItems == null) keepItems = new ArrayList<>(DEFAULT_KEEP);
         if (keepAmounts == null) keepAmounts = new LinkedHashMap<>();
+        if (itemChests == null) itemChests = new LinkedHashMap<>();
+        if (!itemChests.isEmpty()) {
+            Map<String, String> fixedRoutes = new LinkedHashMap<>();
+            for (Map.Entry<String, String> e : itemChests.entrySet()) {
+                String item = e.getKey();
+                String chest = e.getValue();
+                if (item == null || item.isBlank() || chest == null || chest.isBlank()) continue;
+                item = item.trim().toLowerCase();
+                if (!item.contains(":")) item = "minecraft:" + item;
+                fixedRoutes.put(item, chest.replaceAll("§.", "").trim());
+            }
+            itemChests = fixedRoutes;
+        }
         if (!keepAmountsConfigured) {
             keepAmountsConfigured = true;
             if (keepAmounts.isEmpty()) {

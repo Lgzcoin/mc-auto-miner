@@ -82,6 +82,14 @@ public final class MinerController {
     private final java.util.Map<Integer, Integer> slotAttempts = new java.util.HashMap<>();
     private final java.util.Set<Integer> slotSkipped = new java.util.HashSet<>();
     private boolean skipWarned = false;
+
+    /** 这一趟要去的分类箱子：null = 还没决定，"" = 默认箱。 */
+    private String depositChestName = null;
+    /** 这一趟已经去过的分类箱子，避免来回跑同一个。 */
+    private final java.util.Set<String> routeVisited = new java.util.HashSet<>();
+    private final java.util.Set<String> routeWarned = new java.util.HashSet<>();
+    /** 分类箱不可用时，临时允许这些物品落到默认箱。 */
+    private String fallbackRoute = "";
     private int mineIdleTicks = 0;
     private int mineRestarts = 0;
     private BlockPos targetChest = null;
@@ -591,6 +599,11 @@ public final class MinerController {
     /** 回箱触发：先跑本次原因对应的脚本，再跑“回箱前”脚本，最后走向箱子。 */
     private void beginDeposit(String reason) {
         recordOrigin();
+        // 新的一趟回箱：分类路线从零开始排。
+        depositChestName = null;
+        fallbackRoute = "";
+        routeVisited.clear();
+        routeWarned.clear();
         Runnable walk = this::startWalkToChest;
         Runnable pre = () -> runHookOr(HookEvent.PRE_DEPOSIT, walk);
         HookEvent reasonEvent = reasonEvent(reason);
@@ -829,7 +842,21 @@ public final class MinerController {
             state = State.IDLE;
             return;
         }
-        MinerConfig.ChestEntry entry = pickChest(level);
+        LocalPlayer walker = Minecraft.getInstance().player;
+        if (depositChestName == null) {
+            String route = chooseRoute(walker);
+            if (route == null) {
+                // 走到这一步时已经没有要存的东西了，别白跑一趟。
+                if (!wantSparePick) {
+                    message("背包里没有需要存的物品，继续挖。");
+                    resumeMining();
+                    return;
+                }
+                route = "";
+            }
+            depositChestName = route;
+        }
+        MinerConfig.ChestEntry entry = resolveRouteChest(level, depositChestName);
         if (entry == null) {
             if (!fullChests.isEmpty()) {
                 message("这轮试过的箱子都塞不下了（共 " + fullChests.size() + " 个），暂停挖矿。"
@@ -858,8 +885,117 @@ public final class MinerController {
         stateTicks = 0;
         BaritoneHook.cancelAll();
         BaritoneHook.walkTo(targetChest, config.returnRange);
-        message("准备回箱存矿（" + pendingDepositReason + "）：" + entry.describe());
+        String where = depositChestName == null || depositChestName.isBlank()
+                ? entry.describe()
+                : "分类箱「" + depositChestName + "」" + entry.describe();
+        String why = pendingDepositReason == null || pendingDepositReason.isBlank()
+                ? "继续去存矿" : "准备回箱存矿（" + pendingDepositReason + "）";
+        message(why + "：" + where);
         pendingDepositReason = "";
+    }
+
+    /** 这一箱存完：还有别的分类就去下一个，没有就收工回去挖。 */
+    private void finishRoute(LocalPlayer player) {
+        if (player == null) {
+            return;
+        }
+        String done = depositChestName == null ? "" : depositChestName;
+        routeVisited.add(done);
+        player.closeContainer();
+        depositChestName = null;
+        if (done.isEmpty()) {
+            fallbackRoute = "";
+        }
+        String next = chooseRoute(player);
+        if (next == null || next.equals(done)) {
+            closeAndResume(player);
+            return;
+        }
+        state = State.WALKING;
+        stateTicks = 0;
+        startWalkToChest();
+    }
+
+    /** 按分类配置挑这一趟先送哪个箱子；返回 null 表示没有要存的了。 */
+    private String chooseRoute(LocalPlayer player) {
+        if (player == null) {
+            return "";
+        }
+        boolean hasPlain = false;
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.isEmpty() || !shouldDeposit(player, stack)) {
+                continue;
+            }
+            String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            String route = config.chestForItem(id);
+            if (route == null || route.isBlank()) {
+                hasPlain = true;
+                continue;
+            }
+            if (routeVisited.contains(route)) {
+                continue;
+            }
+            MinerConfig.ChestEntry entry = config.chestByName(route);
+            if (entry == null || fullChests.contains(entry.pos())) {
+                continue;
+            }
+            return route;
+        }
+        if (hasPlain && !routeVisited.contains("")) {
+            return "";
+        }
+        return null;
+    }
+
+    /** 分类箱不存在或满了就退回默认箱，别让矿石卡在背包里。 */
+    private MinerConfig.ChestEntry resolveRouteChest(ClientLevel level, String chestName) {
+        if (chestName != null && !chestName.isBlank()) {
+            MinerConfig.ChestEntry fixed = config.chestByName(chestName);
+            if (fixed != null && !fullChests.contains(fixed.pos())) {
+                return fixed;
+            }
+            routeVisited.add(chestName);
+            fallbackRoute = chestName;
+            if (routeWarned.add(chestName)) {
+                message("分类箱「" + chestName + "」" + (fixed == null ? "在配置里找不到" : "满了")
+                        + "，这类物品这趟先送默认箱。");
+            }
+            depositChestName = "";
+        }
+        return pickChest(level);
+    }
+
+    /** 这个物品这一趟该不该存进当前箱子。 */
+    private boolean routeMatches(String itemId) {
+        String route = config.chestForItem(itemId);
+        String cur = depositChestName == null ? "" : depositChestName;
+        if (route == null || route.isBlank()) {
+            // 没分类的东西只放默认箱，别混进分类箱。
+            return cur.isEmpty();
+        }
+        if (route.equals(cur)) {
+            return true;
+        }
+        // 分类箱不存在/满时，允许这类物品临时落到默认箱。
+        return cur.isEmpty() && !fallbackRoute.isEmpty() && route.equals(fallbackRoute);
+    }
+
+    /** 背包里还有没有属于当前箱子的待存物品。 */
+    private boolean hasPendingForCurrent(LocalPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        for (int i = 0; i < 36; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.isEmpty() || !shouldDeposit(player, stack)) {
+                continue;
+            }
+            if (routeMatches(BuiltInRegistries.ITEM.getKey(stack.getItem()).toString())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 为什么该回箱了；不该回就返回 null。 */
@@ -947,6 +1083,12 @@ public final class MinerController {
     }
 
     private boolean nextChestOrGiveUp(ClientLevel level) {
+        if (depositChestName != null && !depositChestName.isBlank()) {
+            routeVisited.add(depositChestName);
+            fallbackRoute = depositChestName;
+            message("走不到分类箱「" + depositChestName + "」，这类先送默认箱。");
+            depositChestName = "";
+        }
         MinerConfig.ChestEntry next = pickChest(level);
         if (next == null) {
             failDeposit("没有可用的箱子");
@@ -1035,6 +1177,12 @@ public final class MinerController {
             return;
         }
 
+        // 这个箱子负责的物品都存完了：还有下一类就去下一个箱子，没有就正常收工。
+        if (!hasPendingForCurrent(player)) {
+            finishRoute(player);
+            return;
+        }
+
         // 一件都塞不进去，且界面里确实没有空位/可叠位置：这个箱子真的满了，换下一个。
         if (!menuHasAnyRoom(menu, player)) {
             if (targetChest != null) {
@@ -1100,6 +1248,9 @@ public final class MinerController {
                 continue;
             }
             String id = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+            if (!routeMatches(id)) {
+                continue; // 这个箱子不负责这类物品
+            }
             int keep = config.keepAmount(id);
             int total = countItem(player, id);
             if (keep > 0 && total > keep) {
