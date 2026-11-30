@@ -67,6 +67,21 @@ public final class MinerController {
     /** 这一趟回箱是不是因为背包快满；是的话顺手把杂方块一起存掉。 */
     private boolean junkPass = false;
     private boolean junkWarned = false;
+
+    /** 每次点击之间等服务器回包，避免连点导致物品被反复取出/放回。 */
+    private int depositWait = 0;
+    /** 保留数量分批存放的进度：0 没做，1 已拿起，2 已分出，3 已放回，接下来送进箱子。 */
+    private int reserveStage = 0;
+    private int reserveSlot = -1;
+    private int reserveEmpty = -1;
+    private int reserveLeft = 0;
+    /** 存矿有没有进展，长时间不减少就提前走。 */
+    private int noProgressTicks = 0;
+    private int lastEligible = -1;
+    /** 同一种物品最多尝试两次，避免死循环。 */
+    private final java.util.Map<Integer, Integer> slotAttempts = new java.util.HashMap<>();
+    private final java.util.Set<Integer> slotSkipped = new java.util.HashSet<>();
+    private boolean skipWarned = false;
     private int mineIdleTicks = 0;
     private int mineRestarts = 0;
     private BlockPos targetChest = null;
@@ -951,8 +966,8 @@ public final class MinerController {
         if (isContainerOpen(player)) {
             state = State.DEPOSITING;
             stateTicks = 0;
-            emptyPasses = 0;
             keepWarned = false;
+            resetDepositState();
             return;
         }
 
@@ -978,13 +993,40 @@ public final class MinerController {
         }
         AbstractContainerMenu menu = player.containerMenu;
 
-        if (stateTicks > 20 * 60) {
-            message("存矿超时，先继续挖矿。");
+        if (stateTicks > 20 * 30) {
+            message("存矿超过 30 秒，先回去挖。");
             closeAndResume(player);
             return;
         }
 
-        if (stateTicks % 3 != 0) {
+        // 每次点完箱子都要等服务器回一次，不能在同一个 tick 里连点，否则会被服务器当作重复操作，
+        // 表现就是“放进去又被拿出来”“反复拿同一组”。
+        if (depositWait > 0) {
+            depositWait--;
+            return;
+        }
+
+        // 留着数量的分批存，拆成几个 tick 慢慢做。
+        if (reserveStage > 0) {
+            tickReserve(mc, player, menu);
+            return;
+        }
+
+        if (stateTicks % 2 != 0) {
+            return;
+        }
+
+        // 一段时间内可存物品总数没变化，说明卡住了，早点走，不要站着干等。
+        int eligible = totalEligible(player);
+        if (eligible >= lastEligible) {
+            noProgressTicks += 2;
+        } else {
+            noProgressTicks = 0;
+        }
+        lastEligible = eligible;
+        if (noProgressTicks > 80) {
+            message("存矿没有进展（服务器可能没响应，或箱子有存取限制），先回去挖。");
+            closeAndResume(player);
             return;
         }
 
@@ -1050,6 +1092,9 @@ public final class MinerController {
             if (slot.getContainerSlot() >= 36) {
                 continue; // 跳过盔甲与副手
             }
+            if (slotSkipped.contains(slot.index)) {
+                continue;
+            }
             ItemStack stack = slot.getItem();
             if (stack.isEmpty()) {
                 continue;
@@ -1060,7 +1105,7 @@ public final class MinerController {
             if (keep > 0 && total > keep) {
                 int reserve = keep - (total - stack.getCount());
                 if (reserve > 0 && stack.getCount() > reserve) {
-                    if (moveKeepingReserve(mc, player, menu, slot, reserve)) {
+                    if (beginReserve(mc, player, menu, slot, reserve)) {
                         return true;
                     }
                     continue;
@@ -1073,10 +1118,112 @@ public final class MinerController {
                 // 这一组放不进去不代表箱子满了，继续看下一组。
                 continue;
             }
+            noteAttempt(slot.index);
             mc.gameMode.handleContainerInput(menu.containerId, slot.index, 0, ContainerInput.QUICK_MOVE, player);
+            depositWait = 5;
             return true;
         }
         return false;
+    }
+
+    /** 同一格最多点两次；两次都没动就跳过，别在原地反复拿。 */
+    private void noteAttempt(int slotIndex) {
+        int n = slotAttempts.merge(slotIndex, 1, Integer::sum);
+        if (n >= 2) {
+            slotSkipped.add(slotIndex);
+            if (!skipWarned) {
+                skipWarned = true;
+                message("有几组一直存不进去（服务器没响应或箱子有规则限制），这一趟先跳过。");
+            }
+        }
+    }
+
+    /** 背包里“该存”的物品总数，用来判断存矿有没有进展。 */
+    private int totalEligible(LocalPlayer player) {
+        int total = 0;
+        for (int slot = 0; slot < 36; slot++) {
+            ItemStack stack = player.getInventory().getItem(slot);
+            if (!stack.isEmpty() && shouldDeposit(player, stack)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    /** 保留数量：分几个 tick 做，先拿起整组，再分出要留的，最后把剩下的送进箱子。 */
+    private boolean beginReserve(Minecraft mc, LocalPlayer player, AbstractContainerMenu menu,
+                                 Slot source, int reserve) {
+        int empty = findEmptyInventorySlot(menu, player);
+        if (empty < 0) {
+            if (!keepWarned) {
+                keepWarned = true;
+                message("背包没有空格，暂时无法留出保留数量，这组先不存。");
+            }
+            return false;
+        }
+        if (!menuHasRoom(menu, player, source.getItem())) {
+            return false;
+        }
+        noteAttempt(source.index);
+        reserveSlot = source.index;
+        reserveEmpty = empty;
+        reserveLeft = reserve;
+        reserveStage = 1;
+        depositWait = 3;
+        mc.gameMode.handleContainerInput(menu.containerId, reserveSlot, 0, ContainerInput.PICKUP, player);
+        return true;
+    }
+
+    private void tickReserve(Minecraft mc, LocalPlayer player, AbstractContainerMenu menu) {
+        if (reserveStage == 1) {
+            ItemStack carried = menu.getCarried();
+            if (carried.isEmpty()) {
+                // 没拿起来（可能服务器拒绝），这一趟别再折腾这组。
+                slotSkipped.add(reserveSlot);
+                reserveStage = 0;
+                depositWait = 2;
+                return;
+            }
+            int placed = 0;
+            while (placed < reserveLeft && !menu.getCarried().isEmpty()) {
+                mc.gameMode.handleContainerInput(menu.containerId, reserveEmpty, 1, ContainerInput.PICKUP, player);
+                placed++;
+            }
+            reserveStage = 2;
+            depositWait = 4;
+            return;
+        }
+        if (reserveStage == 2) {
+            if (!menu.getCarried().isEmpty()) {
+                // 手里还有剩下的，放回原格，下一步再整组送箱子。
+                mc.gameMode.handleContainerInput(menu.containerId, reserveSlot, 0, ContainerInput.PICKUP, player);
+            }
+            reserveStage = 3;
+            depositWait = 4;
+            return;
+        }
+        // stage 3：原格里剩的就是要存的部分
+        mc.gameMode.handleContainerInput(menu.containerId, reserveSlot, 0, ContainerInput.QUICK_MOVE, player);
+        reserveStage = 0;
+        reserveSlot = -1;
+        reserveEmpty = -1;
+        reserveLeft = 0;
+        depositWait = 6;
+    }
+
+    /** 每次开箱重新开始计数。 */
+    private void resetDepositState() {
+        depositWait = 0;
+        reserveStage = 0;
+        reserveSlot = -1;
+        reserveEmpty = -1;
+        reserveLeft = 0;
+        noProgressTicks = 0;
+        lastEligible = -1;
+        slotAttempts.clear();
+        slotSkipped.clear();
+        skipWarned = false;
+        emptyPasses = 0;
     }
 
     private boolean shouldDeposit(LocalPlayer player, ItemStack stack) {
@@ -1103,35 +1250,6 @@ public final class MinerController {
         }
         // 不可堆叠的基本都是工具/装备/药水，留在身上
         return stack.getMaxStackSize() > 1;
-    }
-
-    /**
-     * 把 excess 存进箱子，同时在本背包留 reserve 个同样的物品。
-     * 只对堆叠物品用；没有空格时不动这组，避免把要留的那一个也存掉。
-     */
-    private boolean moveKeepingReserve(Minecraft mc, LocalPlayer player, AbstractContainerMenu menu,
-                                       Slot source, int reserve) {
-        int empty = findEmptyInventorySlot(menu, player);
-        if (empty < 0) {
-            if (!keepWarned) {
-                keepWarned = true;
-                message("背包没有空格，暂时无法留出保留数量，这组先不存。");
-            }
-            return false;
-        }
-        if (!menuHasRoom(menu, player, source.getItem())) {
-            return false;
-        }
-        // 拿起整组
-        mc.gameMode.handleContainerInput(menu.containerId, source.index, 0, ContainerInput.PICKUP, player);
-        // 右键空位一格一格放，留下 reserve 个
-        for (int i = 0; i < reserve; i++) {
-            mc.gameMode.handleContainerInput(menu.containerId, empty, 1, ContainerInput.PICKUP, player);
-        }
-        // 剩下的放回原格，再整组移进箱子
-        mc.gameMode.handleContainerInput(menu.containerId, source.index, 0, ContainerInput.PICKUP, player);
-        mc.gameMode.handleContainerInput(menu.containerId, source.index, 0, ContainerInput.QUICK_MOVE, player);
-        return true;
     }
 
     private int findEmptyInventorySlot(AbstractContainerMenu menu, LocalPlayer player) {
