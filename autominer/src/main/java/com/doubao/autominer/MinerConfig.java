@@ -447,11 +447,20 @@ public class MinerConfig {
     }
 
     public ChestEntry chestByName(String name) {
+        if (name == null) {
+            return null;
+        }
+        String want = cleanName(name);
         for (ChestEntry entry : chests) {
-            if (entry.name.equalsIgnoreCase(name)) {
+            if (entry != null && entry.name != null && cleanName(entry.name).equalsIgnoreCase(want)) {
                 return entry;
             }
         }
         return null;
+    }
+
+    /** 去掉颜色代码和首尾空白，避免“名字看起来一样但匹配不上”。 */
+    private static String cleanName(String raw) {
+        return raw.replaceAll("§.", "").trim();
     }
 }

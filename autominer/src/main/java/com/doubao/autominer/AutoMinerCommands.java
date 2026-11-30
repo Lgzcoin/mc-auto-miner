@@ -501,6 +501,11 @@ public final class AutoMinerCommands {
                                         .executes(AutoMinerCommands::addChest)))
                         .then(ClientCommands.literal("list")
                                 .executes(AutoMinerCommands::listChests))
+                        .then(ClientCommands.literal("check")
+                                .executes(ctx -> {
+                                    reply(ctx, AutoMiner.controller().chestReport());
+                                    return 1;
+                                }))
                         .then(ClientCommands.literal("remove")
                                 .then(ClientCommands.argument("name", StringArgumentType.greedyString())
                                         .executes(AutoMinerCommands::removeChest)))

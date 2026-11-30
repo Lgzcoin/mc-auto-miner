@@ -67,6 +67,8 @@ public final class MinerController {
     private int mineIdleTicks = 0;
     private int mineRestarts = 0;
     private BlockPos targetChest = null;
+    /** 这一轮回箱时，打开后确认真的放不进去的箱子；下一次挑箱先跳过它们。 */
+    private final java.util.Set<BlockPos> fullChests = new java.util.HashSet<>();
     /** 触发回箱时记下的挖矿位置，回原位指令里可用 {x}/{y}/{z} 引用。 */
     private BlockPos originPos = null;
     private String originDim = "";
@@ -370,6 +372,7 @@ public final class MinerController {
         state = State.IDLE;
         stateTicks = 0;
         targetChest = null;
+        fullChests.clear();
         originPos = null;
         originDim = "";
         mineIdleTicks = 0;
@@ -810,13 +813,16 @@ public final class MinerController {
         }
         MinerConfig.ChestEntry entry = pickChest(level);
         if (entry == null) {
-            if (config.homeChestName != null && !config.homeChestName.isBlank()) {
-                message("指定的回家箱“" + config.homeChestName + "”不存在或已经满了，暂时停下。");
+            if (!fullChests.isEmpty()) {
+                message("这轮试过的箱子都塞不下了（共 " + fullChests.size() + " 个），暂停挖矿。"
+                        + "清一下箱子再 /am start；想确认是哪几个，用 /am chest check。");
+            } else if (config.homeChestName != null && !config.homeChestName.isBlank()) {
+                message("指定的回家箱“" + config.homeChestName + "”在配置里找不到，暂时停下。用 /am chest check 看详情。");
             } else if (config.autoFindChest) {
                 message("附近 " + Math.max(1, Math.min(6, config.chestScanRadius))
-                        + " 区块内没找到有空位的箱子，暂时停下。放好箱子后 /am start。");
+                        + " 区块内没找到箱子，暂时停下。放好箱子后 /am start。");
             } else {
-                message("所有箱子都满了，暂停挖矿。清空箱子后再 /am start。");
+                message("还没有可用的箱子，暂停挖矿。先用 /am chest add <名字> 指定箱子。");
             }
             config.enabled = false;
             config.save();
@@ -982,6 +988,19 @@ public final class MinerController {
             return;
         }
 
+        // 一件都塞不进去，且界面里确实没有空位/可叠位置：这个箱子真的满了，换下一个。
+        if (!menuHasAnyRoom(menu, player)) {
+            if (targetChest != null) {
+                fullChests.add(targetChest);
+            }
+            message("这个箱子打开后确实没位置了，换下一个箱子。");
+            player.closeContainer();
+            targetChest = null;
+            walkRetries = 0;
+            startWalkToChest();
+            return;
+        }
+
         if (wantSparePick && !sparePickTried) {
             sparePickTried = true;
             boolean got = takePickFromChest(mc, player, menu);
@@ -1030,7 +1049,8 @@ public final class MinerController {
                 continue;
             }
             if (!menuHasRoom(menu, player, stack)) {
-                return false;
+                // 这一组放不进去不代表箱子满了，继续看下一组。
+                continue;
             }
             mc.gameMode.handleContainerInput(menu.containerId, slot.index, 0, ContainerInput.QUICK_MOVE, player);
             return true;
@@ -1103,6 +1123,34 @@ public final class MinerController {
             if (target.isEmpty()) return true;
             if (ItemStack.isSameItemSameComponents(target, stack) && target.getCount() < target.getMaxStackSize()) {
                 return true;
+            }
+        }
+        return false;
+    }
+
+    /** 打开的容器里还有没有位置：空格，或能和身上同类物品叠加。 */
+    private boolean menuHasAnyRoom(AbstractContainerMenu menu, LocalPlayer player) {
+        for (Slot slot : menu.slots) {
+            if (slot.container == player.getInventory()) {
+                continue;
+            }
+            if (slot.getItem().isEmpty()) {
+                return true;
+            }
+        }
+        for (Slot slot : menu.slots) {
+            if (slot.container == player.getInventory()) {
+                continue;
+            }
+            ItemStack target = slot.getItem();
+            if (target.isEmpty() || target.getCount() >= target.getMaxStackSize()) {
+                continue;
+            }
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                ItemStack own = player.getInventory().getItem(i);
+                if (!own.isEmpty() && ItemStack.isSameItemSameComponents(own, target)) {
+                    return true;
+                }
             }
         }
         return false;
@@ -1222,6 +1270,8 @@ public final class MinerController {
         walkRetries = 0;
         mineIdleTicks = 0;
         mineRestarts = 0;
+        // 新一轮挖矿，重新给每个箱子一次机会（可能已经清过了）。
+        fullChests.clear();
         state = State.MINING;
         stateTicks = 0;
         BaritoneHook.startMine(config.mineBlocks, config.quarryMode);
@@ -1230,7 +1280,7 @@ public final class MinerController {
     private MinerConfig.ChestEntry pickChest(ClientLevel level) {
         if (config.homeChestName != null && !config.homeChestName.isBlank()) {
             MinerConfig.ChestEntry fixed = config.chestByName(config.homeChestName);
-            if (fixed == null || !hasFreeSpace(level, fixed.pos())) {
+            if (fixed == null || fullChests.contains(fixed.pos())) {
                 return null;
             }
             return fixed;
@@ -1249,6 +1299,9 @@ public final class MinerController {
         for (int i = 0; i < size; i++) {
             int index = (chestIndex + i) % size;
             MinerConfig.ChestEntry entry = config.chests.get(index);
+            if (fullChests.contains(entry.pos())) {
+                continue;
+            }
             if (hasFreeSpace(level, entry.pos())) {
                 chestIndex = (index + 1) % size;
                 return entry;
@@ -1300,10 +1353,23 @@ public final class MinerController {
     }
 
     private static boolean hasFreeSlot(Container container) {
-        for (int slot = 0; slot < container.getContainerSize(); slot++) {
-            if (container.getItem(slot).isEmpty()) {
-                return true;
+        int size;
+        try {
+            size = container.getContainerSize();
+        } catch (Throwable t) {
+            return true;
+        }
+        if (size <= 0) {
+            return true;
+        }
+        try {
+            for (int slot = 0; slot < size; slot++) {
+                if (container.getItem(slot).isEmpty()) {
+                    return true;
+                }
             }
+        } catch (Throwable t) {
+            return true;
         }
         return false;
     }
@@ -1316,8 +1382,69 @@ public final class MinerController {
     }
 
     private boolean hasFreeSpace(ClientLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos)) {
+            // 区块还没加载：看不到箱子内容，不能当成满了，先走过去。
+            return true;
+        }
         BlockEntity blockEntity = level.getBlockEntity(pos);
-        return blockEntity instanceof Container container && hasFreeSlot(container);
+        if (!(blockEntity instanceof Container container)) {
+            return true;
+        }
+        return hasFreeSlot(container);
+    }
+
+    /** /am chest check：把每个箱子当前能看到的状态列出来。 */
+    public String chestReport() {
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level == null) {
+            return "还没进世界。";
+        }
+        StringBuilder sb = new StringBuilder("箱子检查（看空位数）：");
+        if (config.homeChestName != null && !config.homeChestName.isBlank()) {
+            MinerConfig.ChestEntry fixed = config.chestByName(config.homeChestName);
+            sb.append("\n指定回家箱“").append(config.homeChestName).append("”：")
+                    .append(fixed == null ? "配置里没有这个名字" : describeChest(level, fixed.pos()));
+        }
+        if (config.chests.isEmpty()) {
+            sb.append("\n还没有配置箱子（/am chest add <名字>）");
+        }
+        for (int i = 0; i < config.chests.size(); i++) {
+            MinerConfig.ChestEntry entry = config.chests.get(i);
+            sb.append("\n").append(i + 1).append(". ").append(entry.name).append(" ")
+                    .append(describeChest(level, entry.pos()));
+        }
+        if (config.autoFindChest) {
+            sb.append("\n自动找箱：已开（附近 ").append(Math.max(1, Math.min(6, config.chestScanRadius)))
+                    .append(" 区块内最近的空箱）");
+        }
+        if (!fullChests.isEmpty()) {
+            sb.append("\n这轮已确认塞满：").append(fullChests.size()).append(" 个");
+        }
+        return sb.toString();
+    }
+
+    private String describeChest(ClientLevel level, BlockPos pos) {
+        String where = "(" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")";
+        if (!level.isLoaded(pos)) {
+            return where + " 区块还没加载，看不到内容（不会算满）";
+        }
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be == null) {
+            return where + " 没读到方块实体，可能坐标/维度不对";
+        }
+        String block = BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).getPath();
+        if (!(be instanceof Container container)) {
+            return where + " 是 " + block + "，不是能存的容器";
+        }
+        int size = container.getContainerSize();
+        int free = 0;
+        for (int slot = 0; slot < size; slot++) {
+            if (container.getItem(slot).isEmpty()) {
+                free++;
+            }
+        }
+        String note = free == 0 ? "（缓存显示满，开箱会再确认）" : "";
+        return where + " " + block + " " + size + " 格，空 " + free + " 格" + note;
     }
 
     private boolean isContainerOpen(LocalPlayer player) {
