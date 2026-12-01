@@ -9,12 +9,24 @@ import java.nio.file.Files;
 
 public class AutoMiner implements ClientModInitializer {
     public static final String MOD_ID = "autominer";
-    public static final String MOD_VERSION = "1.15.6";
+    public static final String MOD_VERSION = resolveVersion();
     public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
     private static MinerConfig config;
     private static MinerController controller;
     private static int hotTicks = 0;
+
+    /** 版本号直接用 mod 元数据里的，别写死，免得日志和状态里显示的是旧版本。 */
+    private static String resolveVersion() {
+        try {
+            return net.fabricmc.loader.api.FabricLoader.getInstance()
+                    .getModContainer(MOD_ID)
+                    .map(c -> c.getMetadata().getVersion().getFriendlyString())
+                    .orElse("dev");
+        } catch (Throwable t) {
+            return "dev";
+        }
+    }
 
     public static MinerConfig config() {
         return config;
@@ -28,6 +40,22 @@ public class AutoMiner implements ClientModInitializer {
         config = MinerConfig.load();
         controller = new MinerController(config);
         GuiLogin.reset();
+    }
+
+    /** 热重载：只读文件，不写回；内容没变就完全不动，避免多开互相触发。 */
+    private static void hotReloadConfig() {
+        MinerConfig fresh = MinerConfig.load(false);
+        if (MinerConfig.sameContent(config, fresh)) {
+            // 内容一样：只是别的实例原样写了一遍，记下时间别再重复读。
+            MinerConfig.touchLastModified();
+            return;
+        }
+        config = fresh;
+        controller = new MinerController(config);
+        GuiLogin.reset();
+        Onboard.reset();
+        AutoJoin.reset();
+        LOGGER.info("autominer.json 有变化，已自动重载（正在跑的挖矿会重置）。");
     }
 
     @Override
@@ -86,11 +114,7 @@ public class AutoMiner implements ClientModInitializer {
             }
             long m = Files.getLastModifiedTime(path).toMillis();
             if (m != MinerConfig.lastModified()) {
-                reloadConfig();
-                Onboard.reset();
-                AutoJoin.reset();
-                GuiLogin.reset();
-                LOGGER.info("autominer.json 有变化，已自动重载（正在跑的挖矿会重置）。");
+                hotReloadConfig();
             }
         } catch (Exception e) {
             LOGGER.warn("热重载检查失败", e);

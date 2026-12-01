@@ -331,9 +331,19 @@ public class MinerConfig {
     }
 
     public static MinerConfig load() {
+        return load(true);
+    }
+
+    /**
+     * 读配置。persist=false 用于热重载：只读不写。
+     * 两个客户端共用一个游戏目录时，谁读都写一遍会让对方以为“配置变了”，
+     * 双方每秒互相触发重载，正在跑的挖矿和宏会被反复重置。
+     */
+    public static MinerConfig load(boolean persist) {
         Path path = configPath();
         MinerConfig config = new MinerConfig();
-        if (Files.exists(path)) {
+        boolean existed = Files.exists(path);
+        if (existed) {
             try (Reader reader = Files.newBufferedReader(path)) {
                 Gson gson = new Gson();
                 MinerConfig loaded = gson.fromJson(reader, MinerConfig.class);
@@ -346,9 +356,25 @@ public class MinerConfig {
             }
         }
         config.normalize();
-        config.save();
-        touchLastModified();
+        if (persist || !existed) {
+            config.save();
+        } else {
+            touchLastModified();
+        }
         return config;
+    }
+
+    /** 两份配置的内容是否完全一样（用来忽略“别人原样写回”的伪重载）。 */
+    public static boolean sameContent(MinerConfig a, MinerConfig b) {
+        if (a == null || b == null) {
+            return a == b;
+        }
+        try {
+            Gson gson = new Gson();
+            return gson.toJson(a).equals(gson.toJson(b));
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** 修补手改配置里可能缺失的字段。 */
