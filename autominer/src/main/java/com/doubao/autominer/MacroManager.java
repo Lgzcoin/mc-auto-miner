@@ -67,6 +67,9 @@ public final class MacroManager {
     private static String lastScreenTitle = null;
     private static long lastAutoPlayMs = 0L;
     private static final long AUTO_COOLDOWN_MS = 3000L;
+    /** 按键按下去保持多久再松开，太短会一帧按下又抬起，走路/挖矿的宏等于没按。 */
+    private static final long HOLD_MS = 120L;
+    private static final List<HeldKey> heldKeys = new ArrayList<>();
 
     private MacroManager() {
     }
@@ -369,6 +372,43 @@ public final class MacroManager {
         }
     }
 
+    /** /am macro show：把宏里到底录了什么打印出来，别让人猜。 */
+    public static String describe(String name) {
+        MacroPlan.Plan plan = load(name);
+        if (plan == null || plan.steps.isEmpty()) {
+            return "[宏] 「" + name + "」不存在或是空的。";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("[宏] 「").append(sanitize(name)).append("」界面：")
+                .append(plan.title.isBlank() ? GLOBAL_TITLE : plan.title)
+                .append("，共 ").append(plan.steps.size()).append(" 步");
+        int i = 1;
+        for (MacroPlan.Step s : plan.steps) {
+            sb.append('\n').append(i++).append(". ");
+            switch (s.kind()) {
+                case "CLICK" -> sb.append("点击").append(s.button() == 1 ? "右键" : s.button() == 2 ? "中键" : "左键")
+                        .append(" ").append(Math.round(s.x() * 100)).append("%/")
+                        .append(Math.round(s.y() * 100)).append("%");
+                case "KEY" -> sb.append("按键 ").append(keyLabel(s.key()))
+                        .append(s.mods() == 0 ? "" : "（带 Shift/Ctrl/Alt）");
+                default -> sb.append("等待");
+            }
+            sb.append("，间隔 ").append(s.delay()).append("ms");
+        }
+        return sb.toString();
+    }
+
+    private static String keyLabel(int key) {
+        try {
+            String n = GLFW.glfwGetKeyName(key, GLFW.glfwGetKeyScancode(key));
+            if (n != null && !n.isBlank()) {
+                return n.toUpperCase();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "键" + key;
+    }
+
     public static String statusText() {
         ensureAutoLoaded();
         StringBuilder sb = new StringBuilder();
@@ -385,6 +425,7 @@ public final class MacroManager {
 
     public static void tick(Minecraft mc) {
         ensureAutoLoaded();
+        flushHeldKeys();
         if (mc.player == null) {
             return;
         }
@@ -634,6 +675,72 @@ public final class MacroManager {
         }
     }
 
+    private static boolean postKeyToWindow(long handle, int key, int vk, int mods) {
+        try {
+            int scan = GLFW.glfwGetKeyScancode(key);
+            if (scan <= 0) {
+                return false;
+            }
+            WinDef.HWND hwnd = new WinDef.HWND(Pointer.createConstant(handle));
+            boolean shift = (mods & GLFW.GLFW_MOD_SHIFT) != 0;
+            boolean control = (mods & GLFW.GLFW_MOD_CONTROL) != 0;
+            boolean alt = (mods & GLFW.GLFW_MOD_ALT) != 0;
+            // 按键消息按顺序排队，所以先按下修饰键、再按下目标键，然后就可以松开修饰键。
+            if (shift) postVk(hwnd, 0x10, 0x2A, false);
+            if (control) postVk(hwnd, 0x11, 0x1D, false);
+            if (alt) postVk(hwnd, 0x12, 0x38, false);
+            postVk(hwnd, vk, scan, false);
+            if (alt) postVk(hwnd, 0x12, 0x38, true);
+            if (control) postVk(hwnd, 0x11, 0x1D, true);
+            if (shift) postVk(hwnd, 0x10, 0x2A, true);
+            // 松开要等几个 tick，否则同一帧按下又抬起，走路的宏一点效果都没有。
+            HeldKey held = new HeldKey();
+            held.handle = handle;
+            held.vk = vk;
+            held.scan = scan;
+            held.releaseAt = System.currentTimeMillis() + HOLD_MS;
+            heldKeys.add(held);
+            return true;
+        } catch (Throwable t) {
+            keyError = "投递按键失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+            return false;
+        }
+    }
+
+    private static void postVk(WinDef.HWND hwnd, int vk, int scan, boolean up) {
+        long lp = ((long) (scan & 0xFF) << 16) | 1L;
+        if (up) {
+            lp |= 0xC0000000L;
+        }
+        User32.INSTANCE.PostMessage(hwnd, up ? 0x0101 : 0x0100,
+                new WinDef.WPARAM(vk), new WinDef.LPARAM(lp));
+    }
+
+    /** 到点了再松开，保证游戏至少跑过一个 tick。 */
+    private static void flushHeldKeys() {
+        if (heldKeys.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (int i = heldKeys.size() - 1; i >= 0; i--) {
+            HeldKey h = heldKeys.get(i);
+            if (now >= h.releaseAt) {
+                try {
+                    postVk(new WinDef.HWND(Pointer.createConstant(h.handle)), h.vk, h.scan, true);
+                } catch (Throwable ignored) {
+                }
+                heldKeys.remove(i);
+            }
+        }
+    }
+
+    private static final class HeldKey {
+        long handle;
+        int vk;
+        int scan;
+        long releaseAt;
+    }
+
     /** 用 Windows SendInput 发真实按键；不依赖 AWT，因此不受 java.awt.headless=true 影响。 */
     private static boolean sendKeyWithWin32(Minecraft mc, int key, int mods) {
         int vk = toAwtKey(key);
@@ -641,8 +748,12 @@ public final class MacroManager {
             keyError = "这个键没有对应的系统按键";
             return false;
         }
+        long handle = mc.getWindow().handle();
+        // 先给这个窗口单独投递按键：多开时别的窗口在前台也不会串台，也不需要抢焦点。
+        if (handle != 0L && postKeyToWindow(handle, key, vk, mods)) {
+            return true;
+        }
         try {
-            long handle = mc.getWindow().handle();
             if (handle != 0L) {
                 User32.INSTANCE.SetForegroundWindow(new WinDef.HWND(Pointer.createConstant(handle)));
                 Thread.sleep(30L);

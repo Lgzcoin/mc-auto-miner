@@ -177,6 +177,12 @@ public final class AutoMinerCommands {
                                             MacroManager.startPlay(StringArgumentType.getString(ctx, "name"), false);
                                             return 1;
                                         })))
+                        .then(ClientCommands.literal("show")
+                                .then(ClientCommands.argument("name", StringArgumentType.greedyString())
+                                        .executes(ctx -> {
+                                            reply(ctx, MacroManager.describe(StringArgumentType.getString(ctx, "name")));
+                                            return 1;
+                                        })))
                         .then(ClientCommands.literal("del")
                                 .then(ClientCommands.argument("name", StringArgumentType.greedyString())
                                         .executes(ctx -> {
